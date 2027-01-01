@@ -57,6 +57,10 @@ export class Player {
     this.dead = false;
     this.landDip = 0;
     this.swingId = 0;
+    this._prevTheta = IDLE_SWORD;
+    this._angVel = 0;
+    this._bladeLag = 0;
+    this.tipTrail = []; // blade-tip ribbon points {x,y,t} in player-local space
   }
 
   get mx() { return this.x; }
@@ -365,6 +369,16 @@ export class Player {
     else if (!this.onGround) this.animState = this.vy < 0 ? 'jump' : 'fall';
     else if (Math.abs(this.vx) > 12) this.animState = (sprint && Math.abs(this.vx) > K.WALK_SPEED + 10) ? 'sprint' : 'walk';
     else this.animState = 'idle';
+
+    // Swing kinematics: the blade's angular velocity drives its whip flex
+    // (see the bent-blade stations in draw()).
+    const thNow = this.swordTheta();
+    let dTh = thNow - this._prevTheta;
+    dTh = Math.atan2(Math.sin(dTh), Math.cos(dTh));
+    const instVel = dt > 0 ? clamp(dTh / dt, -45, 45) : 0;
+    this._angVel = lerp(this._angVel, instVel, 0.45);
+    this._bladeLag = clamp(this._angVel * 0.021, -0.5, 0.5);
+    this._prevTheta = thNow;
   }
 
   // Current swing spec (light combo / heavy / spin).
@@ -394,6 +408,34 @@ export class Player {
     if (this.atkDir === 'down') return { a0: 0.55, a1: 2.25, w0: -1.05, r: c.r };
     if (this.atkKind === 'heavy') return { a0: -0.8, a1: 0.8, w0: 0.45, r: c.r };
     return { a0: c.a0, a1: c.a1, w0: IDLE_SWORD, r: c.r };
+  }
+
+  // Blade angle for the current pose. Attack phases use flowing eases: the
+  // windup draws back with easeInOut anticipation, the strike accelerates
+  // through the cut like a whip, and the recover settles back to idle.
+  swordTheta() {
+    if (this.action === 'attack') {
+      const c = this.attackSpec();
+      const ang = this.attackAngles();
+      const t = this.attackT;
+      const w = this.attackWindup();
+      // Recover to the idle angle nearest the swing's end (an up slash ends
+      // at -2.25, so it eases to IDLE-TAU rather than sweeping back through
+      // "forward" again).
+      const idleEnd = IDLE_SWORD + TAU * Math.round((ang.a1 - IDLE_SWORD) / TAU);
+      if (t < w) return lerp(ang.w0 !== undefined ? ang.w0 : IDLE_SWORD, ang.a0, easeInOut(t / Math.max(0.01, w)));
+      if (t < w + c.active) return lerp(ang.a0, ang.a1, strikeEase((t - w) / c.active));
+      return lerp(ang.a1, idleEnd, easeOut((t - w - c.active) / c.recover));
+    }
+    if (this.atkHeld) {
+      // Charging pose: blade raised (or high with W held), trembling at full charge.
+      let th = this.g.input.isDown('up') ? -1.85 : -0.55 + Math.sin(this.walkCycle) * 0.03;
+      if (this.atkCharged) th += Math.sin(this.t * 45) * 0.035;
+      return th;
+    }
+    if (!this.onGround) return 0.35;
+    if (Math.abs(this.vx) > 12) return IDLE_SWORD + Math.sin(this.walkCycle) * 0.14;
+    return IDLE_SWORD;
   }
 
   startAttack(i, kind = 'light') {
@@ -627,6 +669,18 @@ export class Player {
       const prog = clamp(this.attackT / Math.max(0.01, this.attackWindup() + c0.active), 0, 1);
       const amt = Math.sin(prog * Math.PI);
       x.rotate((this.atkDir === 'up' ? -0.1 : 0.17) * amt);
+    } else if (this.action === 'attack' && this.atkKind !== 'spin') {
+      // Side swings shift the whole body's weight: a slight counter-rotation
+      // during the windup, then driving through the strike and settling.
+      const c0 = this.attackSpec();
+      const an = this.attackAngles();
+      const sgn = Math.sign(an.a1 - an.a0) || 1;
+      const w = this.attackWindup(), t = this.attackT;
+      let lean = 0;
+      if (t < w) lean = -0.035 * easeInOut(clamp(t / Math.max(0.01, w), 0, 1));
+      else if (t < w + c0.active) lean = lerp(-0.035, 0.075, strikeEase((t - w) / c0.active));
+      else lean = lerp(0.075, 0, easeOut((t - w - c0.active) / c0.recover));
+      x.rotate(sgn * lean);
     }
 
     const st = this.animState;
@@ -819,32 +873,20 @@ export class Player {
     // ---- sword arm (the blade lives in its back scabbard until drawn)
     const c = this.action === 'attack' ? this.attackSpec() : null;
     const ang = this.attackAngles();
-    let theta = IDLE_SWORD;
-    if (this.action === 'attack' && c) {
-      const t = this.attackT;
-      const w = this.attackWindup();
-      // Recover to the idle angle nearest the swing's end (an up slash ends
-      // at -2.25, so it eases to IDLE-TAU rather than sweeping back through
-      // "forward" again).
-      const idleEnd = IDLE_SWORD + TAU * Math.round((ang.a1 - IDLE_SWORD) / TAU);
-      if (t < w) {
-        theta = lerp(ang.w0 !== undefined ? ang.w0 : IDLE_SWORD, ang.a0, easeOut(t / w));
-      } else if (t < w + c.active) {
-        theta = lerp(ang.a0, ang.a1, easeOut((t - w) / c.active));
-      } else {
-        theta = lerp(ang.a1, idleEnd, easeOut((t - w - c.active) / c.recover));
-      }
-    } else if (this.atkHeld) {
-      // Charging pose: blade raised (or high with W held), trembling at full charge.
-      theta = this.g.input.isDown('up') ? -1.85 : -0.55 + Math.sin(ph) * 0.03;
-      if (this.atkCharged) theta += Math.sin(time * 45) * 0.035;
-    } else if (!this.onGround) {
-      theta = 0.35;
-    } else if (walking) {
-      theta = IDLE_SWORD + Math.sin(ph) * 0.14;
-    }
+    const theta = this.swordTheta();
 
     let handX = 4.5, handY = -12 + bob;
+    if (this.action === 'attack' && this.atkDir === 'side' && c) {
+      // The hand itself sweeps through the cut: the pivot orbits with the
+      // blade direction and extends at the strike's heart, so the arm drives
+      // a curved arc instead of the blade rotating on a fixed wrist pin.
+      handX += Math.cos(theta) * 1.5;
+      handY += Math.sin(theta) * 1.5;
+      const w = this.attackWindup();
+      if (this.attackT >= w && this.attackT < w + c.active) {
+        handX += Math.sin(((this.attackT - w) / c.active) * Math.PI) * 1.6;
+      }
+    }
     if (this.action === 'attack' && this.atkDir !== 'side') {
       const prog = clamp(this.attackT / Math.max(0.01, this.attackWindup() + c.active), 0, 1);
       const e = easeOut(prog);
@@ -895,53 +937,114 @@ export class Player {
     x.save();
     x.translate(gripX, gripY);
     x.rotate(bladeAng);
-    // Tapered blade with a sharp point (length = amount drawn from sheath)
-    const tipX = bladeLen;
-    const baseT = Math.max(0, bladeLen - 2.5);
+    // Bent-blade stations: whip flex lags the tip behind the swing's
+    // rotation, so the blade curves through the cut instead of rotating
+    // like a rigid rod. Flex scales down while still sliding from the sheath.
+    const lag = (pDraw >= 0.999 ? this._bladeLag : 0) * clamp(bladeLen / BLADE_LEN, 0, 1);
+    const segHead = [0, -lag * 0.65, -lag * 1.35]; // blade heading leaving each station
+    const stFrac = [0, 0.34, 0.66, 1];
+    const stX = [0], stY = [0];
+    for (let i = 1; i < 4; i++) {
+      const segLen = bladeLen * (stFrac[i] - stFrac[i - 1]);
+      stX.push(stX[i - 1] + Math.cos(segHead[i - 1]) * segLen);
+      stY.push(stY[i - 1] + Math.sin(segHead[i - 1]) * segLen);
+    }
+    const halfW = [1.25, 1.02, 0.68, 0];
+    const stDir = [segHead[0], (segHead[0] + segHead[1]) / 2, (segHead[1] + segHead[2]) / 2, segHead[2]];
+    const nX = stDir.map(a => -Math.sin(a));
+    const nY = stDir.map(a => Math.cos(a));
+    const offPt = (i, s) => [stX[i] + nX[i] * s, stY[i] + nY[i] * s];
+    const topE = stX.map((_, i) => offPt(i, -halfW[i]));
+    const botE = stX.map((_, i) => offPt(i, halfW[i]));
+    const pathOf = (pts) => {
+      x.beginPath();
+      pts.forEach((pt, i) => i ? x.lineTo(pt[0], pt[1]) : x.moveTo(pt[0], pt[1]));
+    };
+    // Record the tip's path (player-local space) and paint its flowing
+    // ribbon behind the blade — a curved swoosh, not a geometric arc.
+    {
+      const ca = Math.cos(bladeAng), sa = Math.sin(bladeAng);
+      const lx = gripX + ca * stX[3] - sa * stY[3];
+      const ly = gripY + sa * stX[3] + ca * stY[3];
+      const lastPt = this.tipTrail[this.tipTrail.length - 1];
+      if (this.action === 'attack' && (!lastPt || (lx - lastPt.x) ** 2 + (ly - lastPt.y) ** 2 > 0.8)) {
+        this.tipTrail.push({ x: lx, y: ly, t: this.t });
+        if (this.tipTrail.length > 26) this.tipTrail.shift();
+      }
+    }
+    this.tipTrail = this.tipTrail.filter(pt => this.t - pt.t < 0.16);
+    if (this.tipTrail.length > 1) {
+      const pts = this.tipTrail;
+      const ca = Math.cos(bladeAng), sa = Math.sin(bladeAng);
+      const bx = pts.map(pt => {
+        const dx = pt.x - gripX, dy = pt.y - gripY;
+        return [ca * dx + sa * dy, -sa * dx + ca * dy];
+      });
+      const rgb = this.atkKind === 'heavy' ? '255,214,140' : this.atkKind === 'spin' ? '175,205,255' : '225,238,244';
+      x.lineCap = 'round';
+      for (let pass = 0; pass < 2; pass++) {
+        for (let i = 1; i < bx.length; i++) {
+          const f = i / (bx.length - 1);
+          const ageA = clamp(1 - (this.t - pts[i].t) / 0.16, 0, 1);
+          x.strokeStyle = `rgba(${rgb},${((pass === 0 ? 0.1 : 0.3) * f * ageA).toFixed(3)})`;
+          x.lineWidth = (0.7 + 3.4 * f) * (pass === 0 ? 2 : 1);
+          x.beginPath();
+          x.moveTo(bx[i - 1][0], bx[i - 1][1]);
+          x.lineTo(bx[i][0], bx[i][1]);
+          x.stroke();
+        }
+      }
+    }
+    // tapered blade body ending in a sharp point
     x.fillStyle = flash ? '#fff' : C.steel1;
-    x.beginPath();
-    x.moveTo(0, -1.25);
-    x.lineTo(baseT, -0.85);
-    x.lineTo(tipX, 0);
-    x.lineTo(baseT, 0.85);
-    x.lineTo(0, 1.25);
-    x.closePath();
-    x.fill();
+    pathOf([...topE, ...botE.slice().reverse()]);
+    x.closePath(); x.fill();
     // bright upper bevel running to the point
     x.fillStyle = flash ? '#fff' : C.steelEdge;
     x.globalAlpha = 0.95;
-    x.beginPath();
-    x.moveTo(0, -1.25);
-    x.lineTo(baseT, -0.85);
-    x.lineTo(tipX, 0);
-    x.lineTo(baseT, -0.18);
-    x.lineTo(0, -0.18);
-    x.closePath();
-    x.fill();
+    pathOf([...topE, ...stX.map((_, i) => offPt(i, -halfW[i] * 0.12)).reverse()]);
+    x.closePath(); x.fill();
     // shadowed lower bevel
     x.fillStyle = flash ? '#eee' : C.steel0;
     x.globalAlpha = 0.85;
-    x.beginPath();
-    x.moveTo(0, 0.3);
-    x.lineTo(baseT, 0.18);
-    x.lineTo(tipX, 0);
-    x.lineTo(baseT, 0.85);
-    x.lineTo(0, 1.25);
-    x.closePath();
-    x.fill();
+    pathOf([...stX.map((_, i) => offPt(i, halfW[i] * 0.3)), ...botE.slice().reverse()]);
+    x.closePath(); x.fill();
     x.globalAlpha = 1;
     // fuller groove tapering toward the point
-    x.strokeStyle = flash ? '#ddd' : '#67788c';
-    x.lineWidth = 0.7;
-    x.beginPath();
-    x.moveTo(1.5, -0.12);
-    x.lineTo(Math.max(1.5, baseT - 0.5), -0.05);
-    x.stroke();
-    // ornate crossguard with quillon knobs
+    if (bladeLen > 6) {
+      x.strokeStyle = flash ? '#ddd' : '#67788c';
+      x.lineWidth = 0.7;
+      x.beginPath();
+      for (let i = 0; i < 3; i++) {
+        const fp = offPt(i, -0.12);
+        i ? x.lineTo(fp[0], fp[1]) : x.moveTo(fp[0], fp[1]);
+      }
+      x.stroke();
+    }
+    // ornate crossguard: gold bar with deep-blue sapphires in both quillon ends
     x.fillStyle = flash ? '#fff' : C.gold;
-    x.fillRect(-1.3, -3.1, 1.7, 6.2);
-    x.beginPath(); x.arc(-0.45, -3.1, 0.95, 0, TAU); x.fill();
-    x.beginPath(); x.arc(-0.45, 3.1, 0.95, 0, TAU); x.fill();
+    x.fillRect(-1.35, -3.4, 1.8, 6.8);
+    for (const gy of [-3.4, 3.4]) {
+      x.beginPath(); x.arc(-0.45, gy, 1.45, 0, TAU); x.fill();
+      x.fillStyle = flash ? '#fff' : '#2447d6';
+      x.beginPath();
+      x.moveTo(-0.45, gy - 1.25);
+      x.lineTo(0.45, gy);
+      x.lineTo(-0.45, gy + 1.25);
+      x.lineTo(-1.45, gy);
+      x.closePath(); x.fill();
+      x.fillStyle = flash ? '#fff' : '#5b82ff';
+      x.beginPath();
+      x.moveTo(-0.45, gy - 1.25);
+      x.lineTo(0.45, gy);
+      x.lineTo(-0.45, gy);
+      x.closePath(); x.fill();
+      x.fillStyle = '#ffffff';
+      x.globalAlpha = 0.9;
+      x.fillRect(-0.88, gy - 0.8, 0.42, 0.42);
+      x.globalAlpha = 1;
+      x.fillStyle = flash ? '#fff' : C.gold;
+    }
     // wrapped grip
     x.fillStyle = C.woodDark;
     x.fillRect(-4.6, -1.05, 3.2, 2.1);
@@ -1025,106 +1128,190 @@ export class Player {
     x.stroke();
     x.fillStyle = C.gold;
     x.fillRect(3.7, -24 + bob, 1.8, 1.8);
+    x.fillStyle = '#2447c9';
+    x.fillRect(4.15, -23.55 + bob, 0.9, 0.9);
     x.restore();
   }
 
-  // Curved longbow: limbs arc forward, string pulls back with the draw.
-  // Origin = grip, +x = aim direction. `pull` 0..1 (0 = string at rest).
+  // Ornate longbow: laminated limbs with grain and a bright belly edge,
+  // horn tip caps, cord wraps, a leather-laced grip with brass rings and
+  // gold diamond inlays, and a served string with silencers. Origin = grip,
+  // +x = aim direction. `pull` 0..1 (0 = string at rest).
   drawBow(x, pull = 0) {
-    const tipT = -13, tipB = 13;
-    const curveX = 4.3; // limbs bow out toward the target at the grip
-    // Tapered limb body: thick at the grip, fine at the sharp reinforced tips
-    x.fillStyle = C.woodLight;
-    x.beginPath();
-    x.moveTo(0, tipT);
-    x.quadraticCurveTo(curveX, 0, 0, tipB);
-    x.quadraticCurveTo(curveX - 2.2, 0, 0, tipT);
-    x.closePath();
-    x.fill();
-    // dark back edge + bright sharpened edge facing the target
-    x.strokeStyle = C.woodDark;
-    x.lineWidth = 1;
-    x.beginPath();
-    x.moveTo(0, tipT);
-    x.quadraticCurveTo(curveX, 0, 0, tipB);
-    x.stroke();
-    x.strokeStyle = '#b08a58';
-    x.lineWidth = 0.8;
-    x.beginPath();
-    x.moveTo(0.4, tipT + 1);
-    x.quadraticCurveTo(curveX - 1.7, 0, 0.4, tipB - 1);
-    x.stroke();
-    // limb bindings (dark wraps with a gold thread) along both limbs
-    for (const by of [-10.5, -7.5, 7.5, 10.5]) {
-      const t = (by + 13) / 26;
-      const bx = 2 * (1 - t) * t * curveX;
-      x.fillStyle = '#3a2c1e';
-      x.fillRect(bx - 0.3, by, 2.4, 1.2);
-      x.fillStyle = C.goldDim;
-      x.fillRect(bx - 0.3, by + 1.2, 2.4, 0.6);
-    }
-    // reinforced pointed tips
-    x.fillStyle = C.woodDark;
-    for (const dir of [-1, 1]) {
-      const ty = dir < 0 ? tipT : tipB;
+    const H = 15;                  // half height — tips at ±15, taller than the archer
+    const tipX = 1.1 - 2.8 * pull; // limb tips are drawn toward the archer
+    const nx = -6.5 * pull;        // string nock point
+    const ss = (u) => { u = clamp(u, 0, 1); return u * u * (3 - 2 * u); };
+    // Limb centreline: brace curve + a recurve flick near the tips, bending
+    // deeper (mid-limb) as the draw comes back while the grip stays planted.
+    const center = (y) => {
+      const u = Math.min(1, Math.abs(y) / H);
+      const rest = 3.4 * Math.pow(1 - u * u, 0.75);
+      const flick = 1.1 * ss((Math.abs(y) - 11) / 4);
+      const bend = pull * (1.2 * (1 - u * u) - 2.8 * u * u);
+      return rest + flick + bend;
+    };
+    // Limb half-thickness: stout riser at the grip tapering to fine tips.
+    const halfT = (y) => {
+      const u = Math.min(1, Math.abs(y) / H);
+      return 0.55 + 1.35 * Math.pow(1 - u * u, 0.6) + 0.25 * Math.max(0, 1 - Math.abs(y) / 3.4);
+    };
+    const ys = [];
+    for (let y = -H; y <= H + 0.01; y += 1.25) ys.push(y);
+    const cx = ys.map(center);
+    const ht = ys.map(halfT);
+    const poly = (pts) => {
       x.beginPath();
-      x.moveTo(-0.7, ty);
-      x.lineTo(0.9, ty - dir * 0.5);
-      x.lineTo(0.2, ty + dir * 2.6);
-      x.lineTo(-0.5, ty + dir * 0.8);
-      x.closePath();
-      x.fill();
+      pts.forEach((pt, i) => i ? x.lineTo(pt[0], pt[1]) : x.moveTo(pt[0], pt[1]));
+      x.closePath(); x.fill();
+    };
+    const band = (f0, f1) => ys.map((y, i) => [cx[i] + ht[i] * f0, y])
+      .concat(ys.map((y, i) => [cx[i] + ht[i] * f1, y]).reverse());
+    // laminated wood body
+    x.fillStyle = '#7c552f';
+    poly(band(-1, 1));
+    // dark back (archer side) + bright sharpened belly edge (target side)
+    x.fillStyle = '#54381d';
+    poly(band(-1, -0.15));
+    x.fillStyle = '#c39a63';
+    poly(band(0.45, 1));
+    // wood grain following the limbs
+    x.strokeStyle = 'rgba(46,29,14,0.5)';
+    x.lineWidth = 0.65;
+    for (const off of [-0.45, 0.18]) {
+      x.beginPath();
+      ys.forEach((y, i) => {
+        const gx = cx[i] + ht[i] * off;
+        i ? x.lineTo(gx, y) : x.moveTo(gx, y);
+      });
+      x.stroke();
     }
-    // grip: leather wrap with gold bands
-    x.fillStyle = '#3a2c1e';
-    x.fillRect(1.2, -2.6, 2.6, 5.2);
-    x.fillStyle = C.goldDim;
-    for (const gy of [-2, -0.7, 0.7, 1.9]) x.fillRect(1.2, gy, 2.6, 0.65);
-    // string to the nock point (pulls back 6.5px at full draw)
-    const nx = -6.5 * pull;
-    x.strokeStyle = 'rgba(216,205,176,0.9)';
-    x.lineWidth = 0.8;
+    // cord wraps with gold thread along both limbs
+    for (const wy of [-12, -9.8, -4.8, 4.8, 9.8, 12]) {
+      const cxx = center(wy), hhh = halfT(wy) + 0.18;
+      x.fillStyle = '#2e2015';
+      x.fillRect(cxx - hhh, wy - 0.85, hhh * 2, 1.7);
+      x.fillStyle = 'rgba(201,164,90,0.9)';
+      x.fillRect(cxx - hhh, wy - 0.85, hhh * 2, 0.5);
+      x.fillRect(cxx - hhh, wy + 0.35, hhh * 2, 0.5);
+    }
+    // horn tip caps with a nock groove
+    for (const dir of [-1, 1]) {
+      const y0 = dir * 12.3;
+      const c0 = center(y0), h0 = halfT(y0);
+      x.fillStyle = '#e7dab9';
+      x.beginPath();
+      x.moveTo(c0 - h0, y0);
+      x.lineTo(tipX + 0.2, dir * (H + 0.9));
+      x.lineTo(c0 + h0, y0);
+      x.closePath(); x.fill();
+      x.strokeStyle = '#8a6f4d';
+      x.lineWidth = 0.8;
+      x.beginPath();
+      x.moveTo(c0 - h0 - 0.2, dir * 13.7);
+      x.lineTo(c0 + h0 + 0.2, dir * 13.7);
+      x.stroke();
+    }
+    // gold diamond inlays on the limb fades
+    x.fillStyle = 'rgba(202,166,79,0.95)';
+    for (const dy of [-6.4, 6.4]) {
+      const dx = center(dy) + halfT(dy) * 0.3;
+      x.beginPath();
+      x.moveTo(dx, dy - 1.15);
+      x.lineTo(dx + 0.75, dy);
+      x.lineTo(dx, dy + 1.15);
+      x.lineTo(dx - 0.75, dy);
+      x.closePath(); x.fill();
+    }
+    // leather grip with criss-cross lacing and brass end rings
+    const g0 = center(0);
+    x.fillStyle = '#38220f';
+    x.fillRect(g0 - 2.3, -3.4, 4.55, 6.8);
+    x.strokeStyle = '#b28c58';
+    x.lineWidth = 0.7;
+    for (let ly = -3.4; ly < 2.55; ly += 1.7) {
+      x.beginPath();
+      x.moveTo(g0 - 2.08, ly); x.lineTo(g0 + 2.02, ly + 1.7);
+      x.moveTo(g0 + 2.02, ly); x.lineTo(g0 - 2.08, ly + 1.7);
+      x.stroke();
+    }
+    for (const ry of [-4.15, 3.2]) {
+      x.fillStyle = C.gold;
+      x.fillRect(g0 - 2.45, ry, 4.85, 0.95);
+      x.fillStyle = '#ffe9b0';
+      x.fillRect(g0 - 2.45, ry, 4.85, 0.3);
+    }
+    // arrow pass pad on the grip's front face
+    x.fillStyle = '#241708';
+    x.fillRect(g0 + halfT(0) - 0.35, -0.9, 0.9, 1.8);
+    // string, served centre, and fuzzy silencers
+    x.strokeStyle = 'rgba(226,215,186,0.95)';
+    x.lineWidth = 0.9;
     x.beginPath();
-    x.moveTo(0, tipT); x.lineTo(nx, 0);
-    x.lineTo(0, tipB);
+    x.moveTo(tipX, -14.8); x.lineTo(nx, 0); x.lineTo(tipX, 14.8);
     x.stroke();
-    // serving wrap where fingers/arrow grip the string
-    x.fillStyle = '#8a6f4d';
-    x.fillRect(nx - 0.7, -1.7, 1.4, 3.4);
+    x.strokeStyle = '#7a5c36';
+    x.lineWidth = 2;
+    for (const dir of [-1, 1]) {
+      x.beginPath();
+      x.moveTo(nx, 0);
+      x.lineTo(nx + (tipX - nx) * 0.14, dir * 14.8 * 0.14);
+      x.stroke();
+    }
+    x.strokeStyle = '#a58f63';
+    x.lineWidth = 0.8;
+    for (const dir of [-1, 1]) {
+      const px = nx + (tipX - nx) * 0.45;
+      const py = dir * 14.8 * 0.45;
+      for (let s = -1; s <= 1; s++) {
+        x.beginPath();
+        x.moveTo(px, py);
+        x.lineTo(px - 0.6 + s * 0.85, py + dir * (1.5 - Math.abs(s) * 0.45) + s * 0.35);
+        x.stroke();
+      }
+    }
     // Nocked arrow seated on the bow: rear at the string nock, fixed length
-    // (half the bow's height) so a full draw pulls the head back until only
-    // the bodkin tip pokes past the grip.
+    // (just under half the bow's height) so a full draw pulls it back until
+    // only the bodkin head pokes past the grip.
     if (pull > 0.02) {
-      const shaftEnd = nx + 10;
-      const tipEnd = nx + 13;
-      // shaft + highlight
+      const shaftEnd = nx + 11;
+      const tipEnd = nx + 14.5;
       x.fillStyle = C.woodLight;
-      x.fillRect(nx, -0.75, 10, 1.5);
+      x.fillRect(nx, -0.8, 11, 1.6);
       x.fillStyle = '#a97d4f';
-      x.fillRect(nx, -0.75, 10, 0.55);
+      x.fillRect(nx, -0.8, 11, 0.6);
+      x.fillStyle = '#5d3f24';
+      x.fillRect(nx + 7.4, -0.85, 0.8, 1.7); // mid-shaft wrap
       // steel bodkin head — long tapered spike
       x.fillStyle = C.steelEdge;
       x.beginPath();
-      x.moveTo(shaftEnd, -1.05);
+      x.moveTo(shaftEnd, -1.15);
       x.lineTo(tipEnd, 0);
-      x.lineTo(shaftEnd, 1.05);
-      x.closePath();
-      x.fill();
+      x.lineTo(shaftEnd, 1.15);
+      x.closePath(); x.fill();
       x.fillStyle = C.steel0;
       x.beginPath();
-      x.moveTo(shaftEnd, 0.25);
+      x.moveTo(shaftEnd, 0.3);
       x.lineTo(tipEnd, 0);
-      x.lineTo(shaftEnd, 1.05);
-      x.closePath();
-      x.fill();
+      x.lineTo(shaftEnd, 1.15);
+      x.closePath(); x.fill();
       // feather fletching + red binding band at the rear
-      x.fillStyle = '#c9b48a';
+      x.fillStyle = '#d3ba8c';
       x.beginPath();
-      x.moveTo(nx, 0); x.lineTo(nx + 3.2, -2); x.lineTo(nx + 3.4, 0);
-      x.moveTo(nx, 0); x.lineTo(nx + 3.2, 2); x.lineTo(nx + 3.4, 0);
+      x.moveTo(nx, 0); x.lineTo(nx + 3.8, -2.3); x.lineTo(nx + 4.1, 0);
+      x.moveTo(nx, 0); x.lineTo(nx + 3.8, 2.3); x.lineTo(nx + 4.1, 0);
       x.fill();
+      x.strokeStyle = '#8a6f4d';
+      x.lineWidth = 0.6;
+      x.beginPath();
+      x.moveTo(nx + 0.3, 0); x.lineTo(nx + 3.9, -2.1);
+      x.moveTo(nx + 0.3, 0); x.lineTo(nx + 3.9, 2.1);
+      x.stroke();
       x.fillStyle = '#8a2f36';
-      x.fillRect(nx + 3.1, -0.9, 0.8, 1.8);
+      x.fillRect(nx + 3.85, -0.95, 0.9, 1.9);
+      // nock slot plug at the very rear
+      x.fillStyle = '#3a2a16';
+      x.fillRect(nx, -0.5, 0.9, 1);
     }
   }
 
@@ -1269,3 +1456,7 @@ export class Player {
 }
 
 function easeOut(t) { t = clamp(t, 0, 1); return 1 - (1 - t) * (1 - t); }
+function easeInOut(t) { t = clamp(t, 0, 1); return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; }
+// Whip strike: accelerates smoothly through the cut, fastest mid-strike —
+// the blade flows instead of ticking through degrees at a steady rate.
+function strikeEase(t) { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); }

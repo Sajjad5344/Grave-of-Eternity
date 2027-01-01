@@ -668,7 +668,9 @@ export class Game {
     // so the effect can never read as a forward swing.
     for (const s of this.slashes) {
       const k = s.t / s.dur;
-      const ease = 1 - (1 - k) * (1 - k);
+      // Track the blade's whip ease over the active window (dur = active+0.06)
+      const actK = clamp(s.t / Math.max(0.01, s.dur - 0.06), 0, 1);
+      const ease = actK * actK * (3 - 2 * actK);
       const sweep = s.a1 - s.a0;
       const cur = s.a0 + sweep * ease;
       const anti = s.a1 < s.a0;
@@ -690,12 +692,16 @@ export class Game {
         x.closePath();
         x.fill();
       }
-      x.globalAlpha = (1 - k) * 0.85;
-      // Spin slashes leave a trailing motion-blur arc instead of a full ring.
-      const arcStart = s.kind === 'spin' ? cur - sweep * 0.62 : s.a0;
-      const arcEnd = s.kind === 'spin' ? cur : s.a1;
+      x.globalAlpha = (1 - k) * 0.6;
+      // The arc trails BEHIND the blade's current angle — a flowing motion
+      // blur, never a full geometric sector painted all at once.
+      let arcStart;
+      if (s.kind === 'spin') arcStart = cur - sweep * 0.62;
+      else if (sweep >= 0) arcStart = Math.max(s.a0, cur - sweep * 0.55);
+      else arcStart = Math.min(s.a0, cur - sweep * 0.55);
+      const arcEnd = cur;
       x.strokeStyle = s.kind === 'heavy' ? '#ffd98a' : '#e8f0f2';
-      x.lineWidth = 4.5 * (1 - k * 0.4);
+      x.lineWidth = 4 * (1 - k * 0.4);
       x.beginPath();
       x.arc(0, 0, s.r, arcStart, arcEnd, anti);
       x.stroke();
@@ -706,10 +712,10 @@ export class Game {
       x.arc(0, 0, s.r - 3.5, arcStart, arcEnd, anti);
       x.stroke();
       // bright leading edge at the blade tip
-      const leadBack = cur - Math.sign(sweep) * 0.55;
-      x.globalAlpha = (1 - k) * 0.95;
+      const leadBack = cur - Math.sign(sweep) * 0.4;
+      x.globalAlpha = (1 - k) * 0.7;
       x.strokeStyle = '#ffffff';
-      x.lineWidth = 5.5 * (1 - k * 0.35);
+      x.lineWidth = 3.4 * (1 - k * 0.35);
       x.beginPath();
       x.arc(0, 0, s.r, leadBack, cur, anti);
       x.stroke();

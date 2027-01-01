@@ -172,6 +172,20 @@ check('game starts in play state', game.state === 'play');
   check('sword swing registers a hit on the effigy', p.swingId > swingBefore2 && e.lastSwing === p.swingId,
     `swing=${p.swingId} effigy.lastSwing=${e.lastSwing}`);
 
+  // Flowing-swing kinematics: a blade-tip ribbon is recorded while the blade
+  // whips through the strike (high angular velocity mid-cut).
+  teleport(e.x - 22, e.y);
+  p.facing = 1;
+  tap('KeyJ');
+  let trailPeak = 0, angPeak = 0;
+  for (let i = 0; i < 40; i++) {
+    game.step(STEP); game.render();
+    trailPeak = Math.max(trailPeak, p.tipTrail ? p.tipTrail.length : 0);
+    angPeak = Math.max(angPeak, Math.abs(p._angVel || 0));
+  }
+  check('blade-tip ribbon trails the swing', trailPeak >= 3, `peak=${trailPeak}`);
+  check('blade whips through the strike', angPeak > 4, `peak=${angPeak.toFixed(1)}rad/s`);
+
   // Swinging while running must keep the player moving (no planted stop).
   teleport(lvl.spawnPx.x + 40, lvl.spawnPx.y);
   p.facing = 1;

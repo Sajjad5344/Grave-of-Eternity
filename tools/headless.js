@@ -57,11 +57,11 @@ stepN(30);
 
 // --- sword combo
 key('KeyJ');
-stepN(12);
+stepN(19);
 shot('06-attack1');
 stepN(6);
 key('KeyJ');
-stepN(7);
+stepN(11);
 shot('07-attack2');
 stepN(40);
 
@@ -171,7 +171,7 @@ game.input.keyDown('KeyJ');
 stepN(40);
 shot('25-charge');
 game.input.keyUp('KeyJ');
-stepN(18);
+stepN(20);
 shot('26-heavy');
 stepN(60);
 game.input.keyDown('ControlLeft');

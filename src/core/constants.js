@@ -46,6 +46,10 @@ export const HEAVY = { windup: 0.26, active: 0.14, recover: 0.34, r: 23, shake: 
 // - Spin: Ctrl (special binding) + attack — a full 360° whirl hitting all round.
 export const SPIN_COST = 28;
 export const SPIN = { windup: 0.16, active: 0.34, recover: 0.30, r: 21, shake: 0.22 };
+// - Dash strike: attack out of a roll/dash, or while sprinting — a fast
+//   lunging cut that rides the momentum (not a free auto-lunge).
+export const DASH_COST = 18;
+export const DASH_STRIKE = { windup: 0.06, active: 0.18, recover: 0.26, r: 19, shake: 0.2 };
 // Extra windup while the blade is being drawn from its scabbard (first swing).
 export const SWORD_DRAW_TIME = 0.17;
 

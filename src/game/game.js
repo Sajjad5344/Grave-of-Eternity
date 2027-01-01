@@ -136,7 +136,7 @@ export class Game {
   }
 
   onEffigyHit(e, kind, dir) {
-    const chips = kind === 'bow' ? 8 : kind === 'heavy' ? 20 : kind === 'spin' ? 15 : 12;
+    const chips = kind === 'bow' ? 8 : kind === 'heavy' ? 20 : kind === 'spin' ? 15 : kind === 'dash' ? 16 : 12;
     this.particles.burst(e.x, e.y - 16, chips, {
       speed: 40, life: 0.7, size: 1.6, color: '#6a4c2e', g: 220, spread: TAU,
     });
@@ -521,7 +521,7 @@ export class Game {
         if (p.facing === -1) ang = Math.PI - ang;
         if (p.atkKind === 'spin' || angleInSweep(ang, an.a0, an.a1)) {
           e.lastSwing = p.swingId;
-          const power = p.atkKind === 'heavy' ? 2.3 : p.atkKind === 'spin' ? 1.6 : 1;
+          const power = p.atkKind === 'heavy' ? 2.3 : p.atkKind === 'spin' ? 1.6 : p.atkKind === 'dash' ? 1.7 : 1;
           e.hit(Math.sign(dx) || p.facing, power);
           this.onEffigyHit(e, p.atkKind || 'light', p.facing);
         }

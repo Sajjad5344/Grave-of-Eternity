@@ -203,6 +203,7 @@ export class HUD {
       `${primaryBinding('roll')} roll · ${primaryBinding('sprint')} sprint · ${formatBinding('attack')} sword`,
       `Hold ${formatBinding('bow')} — draw bow, release to loose`,
       `Hold ${primaryBinding('attack')} — heavy · ${primaryBinding('special')} + attack — spin`,
+      `Attack while rolling / sprinting — dash strike`,
       `${primaryBinding('up')} / ${primaryBinding('down')} in air + attack = high / low slash`,
       `${primaryBinding('interact')} interact · ${primaryBinding('pause')} menu · ${primaryBinding('settings')} settings · ${primaryBinding('mute')} mute`,
     ];

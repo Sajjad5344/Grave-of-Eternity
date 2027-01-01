@@ -31,6 +31,7 @@ most browsers, so prefer the command above).
 | Sword attack (tap) | J or left mouse     |
 | Heavy attack (hold to charge, release) | hold J / LMB |
 | Spin attack (360°) | Ctrl + attack (or roll key + attack) |
+| Dash strike | Attack while rolling, or while sprinting |
 | Air slash down / up | hold S / W in air + attack |
 | Ground up-slash | hold W + attack (S on ground stays a side swing) |
 | Bow (hold to draw, release to loose; aim with mouse) | hold K or right mouse |

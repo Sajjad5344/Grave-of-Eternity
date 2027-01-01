@@ -357,6 +357,39 @@ check('game starts in play state', game.state === 'play');
   step(40);
   check('blade returns to the scabbard after swinging', p.swordDrawn === 0,
     `swordDrawn=${p.swordDrawn.toFixed(2)}`);
+
+  // Dash strike: attack out of a roll lunges into a strike that reaches a
+  // distant effigy; attack while sprinting also dash-strikes.
+  p.st = p.maxst;
+  teleport(e2.x - 58, e2.y);
+  p.facing = 1;
+  const dashSwing = p.swingId;
+  tap('KeyC');            // roll toward the effigy
+  step(7);
+  const wasRolling = p.action === 'roll';
+  tap('KeyJ');            // attack mid-roll
+  const dashKindRoll = p.atkKind;
+  const dashVx = Math.abs(p.vx);
+  step(50);
+  check('attack out of a roll becomes a dash strike', wasRolling && dashKindRoll === 'dash',
+    `wasRolling=${wasRolling} kind=${dashKindRoll} vx=${dashVx.toFixed(0)}`);
+  check('dash strike lunges and hits at range', p.swingId > dashSwing && e2.lastSwing === p.swingId,
+    `effigy.lastSwing=${e2.lastSwing} swing=${p.swingId}`);
+
+  p.st = p.maxst;
+  teleport(lvl.spawnPx.x + 20, lvl.spawnPx.y);
+  p.facing = 1;
+  setKey('ShiftLeft', true);
+  setKey('KeyD', true);
+  step(45);
+  const sprintVx = Math.abs(p.vx);
+  tap('KeyJ');            // attack while sprinting
+  const dashKindSprint = p.atkKind;
+  setKey('KeyD', false);
+  setKey('ShiftLeft', false);
+  step(40);
+  check('attack while sprinting becomes a dash strike', sprintVx > 88 /* WALK_SPEED 78 + 10 */ && dashKindSprint === 'dash',
+    `sprintVx=${sprintVx.toFixed(0)} kind=${dashKindSprint}`);
 }
 
 // ------------------------------------------------- I: sword breaks a candle

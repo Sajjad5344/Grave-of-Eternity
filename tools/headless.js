@@ -181,6 +181,17 @@ shot('27-spin');
 game.input.keyUp('ControlLeft');
 stepN(60);
 
+// --- dash strike: sprint, then attack out of the run
+game.input.keyDown('KeyD');
+game.input.keyDown('ShiftLeft');
+stepN(40);
+key('KeyJ');
+stepN(9);
+shot('28-dashstrike');
+game.input.keyUp('KeyD');
+game.input.keyUp('ShiftLeft');
+stepN(50);
+
 // --- pause + settings menus
 key('Escape');
 stepN(5);

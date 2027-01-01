@@ -135,7 +135,8 @@ export class Player {
       // Movement continues while swinging if a direction is held (capped,
       // slower for heavy/spin); with no input the Penitent plants his feet
       // instead of lunging forward.
-      const moveCap = (sprint ? K.SPRINT_SPEED : K.WALK_SPEED) *
+      const moveCap = this.atkKind === 'dash' ? 320 :
+        (sprint ? K.SPRINT_SPEED : K.WALK_SPEED) *
         (this.atkKind === 'heavy' ? 0.45 : this.atkKind === 'spin' ? 0.65 : 1);
       if (ax !== 0) {
         const acc = this.onGround ? K.GROUND_ACCEL * 0.85 : K.AIR_ACCEL;
@@ -143,7 +144,9 @@ export class Player {
         this.vx = clamp(this.vx, -moveCap, moveCap);
         this.facing = ax;
       } else {
-        this.vx = damp(this.vx, 0, this.onGround ? 16 : 2, dt);
+        // Dash strikes glide on their momentum instead of planting instantly.
+        const dashGlide = this.atkKind === 'dash' && this.attackT < w + c.active + 0.12;
+        this.vx = damp(this.vx, 0, dashGlide ? 3.5 : this.onGround ? 16 : 2, dt);
         if (Math.abs(this.vx) < 1) this.vx = 0;
       }
       this.vy = Math.min(this.vy + K.GRAV * dt, K.MAX_FALL);
@@ -246,7 +249,24 @@ export class Player {
     }
 
     if (atkPressed && this.drawing) this.drawing = false; // cancel the draw
-    if (!spinStarted && atkPressed) {
+
+    // Dash strike: attack out of a roll/dash, or while sprinting — a fast
+    // lunging cut that rides the momentum (fires on the press, like spin).
+    let dashStarted = false;
+    const dashTrigger = atkPressed && !spinStarted && !this.drawing &&
+      (this.action === 'roll' ||
+        (!this.action && this.onGround && sprint && Math.abs(this.vx) > K.WALK_SPEED + 10));
+    if (dashTrigger) {
+      if (this.st >= K.DASH_COST) {
+        this.atkHeld = false; this.atkCharge = 0; this.atkCharged = false;
+        this.startAttack(0, 'dash');
+        dashStarted = true;
+      } else {
+        g.audio.denied();
+      }
+    }
+
+    if (!spinStarted && !dashStarted && atkPressed) {
       if (this.action === 'attack') {
         // Queue the next light combo swing (heavy/spin don't chain).
         if (this.atkKind === 'light') {
@@ -385,6 +405,7 @@ export class Player {
   attackSpec() {
     if (this.atkKind === 'heavy') return K.HEAVY;
     if (this.atkKind === 'spin') return K.SPIN;
+    if (this.atkKind === 'dash') return K.DASH_STRIKE;
     return K.COMBO[this.combo] || K.COMBO[0];
   }
 
@@ -392,7 +413,7 @@ export class Player {
   attackWindup() {
     const sp = this.attackSpec();
     let w = sp.windup;
-    if (this.combo === 0 && this.attackSwordFrom < 0.5) w += K.SWORD_DRAW_TIME;
+    if (this.combo === 0 && this.attackSwordFrom < 0.5) w += K.SWORD_DRAW_TIME * (this.atkKind === 'dash' ? 0.45 : 1);
     return w;
   }
 
@@ -404,6 +425,7 @@ export class Player {
   attackAngles() {
     const c = this.attackSpec();
     if (this.atkKind === 'spin') return { a0: -Math.PI, a1: Math.PI, w0: -Math.PI, r: c.r };
+    if (this.atkKind === 'dash') return { a0: -0.35, a1: 0.45, w0: IDLE_SWORD, r: c.r };
     if (this.atkDir === 'up') return { a0: -0.55, a1: -2.25, w0: 1.05, r: c.r };
     if (this.atkDir === 'down') return { a0: 0.55, a1: 2.25, w0: -1.05, r: c.r };
     if (this.atkKind === 'heavy') return { a0: -0.8, a1: 0.8, w0: 0.45, r: c.r };
@@ -441,7 +463,7 @@ export class Player {
   startAttack(i, kind = 'light') {
     const g = this.g;
     this.swingId++;
-    if (kind === 'spin') this.atkDir = 'side';
+    if (kind === 'spin' || kind === 'dash') this.atkDir = 'side';
     else if (g.input.isDown('up')) this.atkDir = 'up'; // ground or air
     else if (!this.onGround && g.input.isDown('down')) this.atkDir = 'down';
     else this.atkDir = 'side';
@@ -456,14 +478,24 @@ export class Player {
     this.attackSwordFrom = i === 0 ? this.swordDrawn : 1;
     this.swordDrewFx = this.attackSwordFrom >= 0.55;
     this.sheathing = false;
-    const cost = kind === 'heavy' ? K.HEAVY_COST : kind === 'spin' ? K.SPIN_COST : K.ATTACK_COST;
+    const cost = kind === 'heavy' ? K.HEAVY_COST : kind === 'spin' ? K.SPIN_COST : kind === 'dash' ? K.DASH_COST : K.ATTACK_COST;
     this.st -= cost;
     this.stDelay = K.ST_REGEN_DELAY;
     const ax = g.input.axis();
     if (ax !== 0) this.facing = ax;
+    if (kind === 'dash') {
+      // Ride the momentum: a burst of forward speed that decays through the
+      // strike (see the attack movement code) — the one intentional lunge,
+      // always triggered by the player's own roll/sprint.
+      this.vx = this.facing * 240;
+      if (!this.onGround) this.vy *= 0.35;
+      g.particles.burst(this.x - this.facing * 6, this.my, 8, {
+        speed: 30, life: 0.35, size: 1.4, color: '#39405c', g: 60, spread: TAU,
+      });
+    }
     if (this.attackSwordFrom < 1 && !this.atkDrawSoundPlayed) g.audio.drawSword();
     this.atkDrawSoundPlayed = false;
-    g.audio.swing(kind === 'heavy' ? 2 : kind === 'spin' ? 1 : i);
+    g.audio.swing(kind === 'heavy' ? 2 : (kind === 'spin' || kind === 'dash') ? 1 : i);
   }
 
   arrowSpeed(charge) {
@@ -980,7 +1012,7 @@ export class Player {
         const dx = pt.x - gripX, dy = pt.y - gripY;
         return [ca * dx + sa * dy, -sa * dx + ca * dy];
       });
-      const rgb = this.atkKind === 'heavy' ? '255,214,140' : this.atkKind === 'spin' ? '175,205,255' : '225,238,244';
+      const rgb = this.atkKind === 'heavy' ? '255,214,140' : this.atkKind === 'spin' ? '175,205,255' : this.atkKind === 'dash' ? '255,196,130' : '225,238,244';
       x.lineCap = 'round';
       for (let pass = 0; pass < 2; pass++) {
         for (let i = 1; i < bx.length; i++) {

@@ -108,9 +108,23 @@ export class AudioBus {
     this._stepFlip = !this._stepFlip;
     this.noise({ type: 'lowpass', f0: this._stepFlip ? 620 : 480, dur: 0.045, gain: 0.045 });
   }
-  bow() {
-    this.tone({ wave: 'triangle', f0: 170, f1: 70, dur: 0.13, gain: 0.24 });
-    this.noise({ f0: 2400, f1: 900, dur: 0.18, gain: 0.10, delay: 0.02 });
+  bow(charge = 1) {
+    // string thump + arrow whoosh; harder draw = sharper snap
+    this.tone({ wave: 'triangle', f0: 150 + charge * 60, f1: 65, dur: 0.12, gain: 0.16 + charge * 0.14 });
+    this.noise({ f0: 2200 + charge * 800, f1: 800, dur: 0.16, gain: 0.07 + charge * 0.08, delay: 0.015 });
+  }
+  draw() {
+    // creaking limb as the bow comes to full draw
+    this.noise({ type: 'bandpass', f0: 700, f1: 1100, dur: 0.22, gain: 0.05, q: 6 });
+  }
+  denied() {
+    this.tone({ wave: 'square', f0: 140, f1: 110, dur: 0.07, gain: 0.10 });
+  }
+  breakProp() {
+    // wax snap + wooden clatter
+    this.noise({ type: 'highpass', f0: 1800, dur: 0.09, gain: 0.20 });
+    this.tone({ wave: 'square', f0: 320, f1: 140, dur: 0.08, gain: 0.10 });
+    this.noise({ f0: 900, dur: 0.07, gain: 0.12, delay: 0.03 });
   }
   knock() {
     this.tone({ wave: 'square', f0: 190, f1: 120, dur: 0.06, gain: 0.16 });

@@ -1,11 +1,11 @@
-// The Penitent — movement, sword combo, crossbow, roll, and the code-drawn
-// character renderer (a hooded, tattered figure with a sword and a crossbow
-// strapped to its back).
+// The Penitent — movement, sword combo (with air up/down attacks), bow &
+// arrows, roll, sitting at shrines, and the code-drawn character renderer
+// (a hooded, tattered figure with a sword, a longbow and a quiver).
 
 import { clamp, damp, lerp, TAU, withAlpha } from '../core/gfx.js';
 import * as K from '../core/constants.js';
 import { C } from '../core/theme.js';
-import { Bolt } from './bolt.js';
+import { Arrow } from './arrow.js';
 
 const IDLE_SWORD = 2.35;
 
@@ -32,6 +32,10 @@ export class Player {
     this.rollT = 0; this.rollDir = 1; this.rollCd = 0;
     this.attackT = 0; this.combo = 0; this.queued = false; this.didSwing = false;
     this.bowCd = 0; this.bowPose = 0;
+    this.arrows = K.ARROW_MAX;
+    this.drawing = false; this.drawCharge = 0;
+    this.atkDir = 'side';
+    this.sitting = false;
     this.ifr = 0;
     this.hp = this.maxhp; this.st = this.maxst;
     this.stDelay = 0;
@@ -92,8 +96,10 @@ export class Player {
 
       if (!this.didSwing && this.attackT >= c.windup) {
         this.didSwing = true;
-        g.spawnSlash(this, c);
+        g.spawnSlash(this);
         g.camera.shake(c.shake);
+        if (this.atkDir === 'down') this.vy = Math.min(this.vy + 70, K.MAX_FALL);
+        if (this.atkDir === 'up') this.vy -= 26;
       }
       if (this.queued && this.attackT >= c.windup + c.active + c.recover * 0.45) {
         this.startAttack(this.combo + 1);
@@ -103,7 +109,8 @@ export class Player {
         this.queued = false;
       }
     } else {
-      const max = sprint ? K.SPRINT_SPEED : K.WALK_SPEED;
+      const sprintMax = sprint && !this.drawing;
+      const max = (sprintMax ? K.SPRINT_SPEED : K.WALK_SPEED) * (this.drawing ? 0.5 : 1);
       if (ax !== 0) {
         const acc = this.onGround ? K.GROUND_ACCEL : K.AIR_ACCEL;
         this.vx += ax * acc * dt;
@@ -146,6 +153,7 @@ export class Player {
     }
 
     if (input.pressed('roll') && !this.action && this.onGround && this.rollCd <= 0 && this.st >= K.ROLL_COST) {
+      this.drawing = false;
       this.action = 'roll';
       this.rollT = K.ROLL_TIME;
       this.rollDir = ax !== 0 ? ax : this.facing;
@@ -158,6 +166,7 @@ export class Player {
     }
 
     const atkPressed = input.pressed('attack') || input.mousePressed('left');
+    if (atkPressed && this.drawing) this.drawing = false; // cancel the draw
     if (atkPressed && this.st >= K.ATTACK_COST) {
       if (this.action === 'attack') {
         const c = K.COMBO[this.combo];
@@ -168,8 +177,30 @@ export class Player {
     }
 
     const bowPressed = input.pressed('bow') || input.mousePressed('right');
-    if (bowPressed && this.bowCd <= 0 && this.st >= K.BOW_COST && this.action !== 'roll') {
-      this.fireBolt();
+    const bowReleased = input.released('bow') || input.mouseReleased('right');
+    if (bowPressed && !this.drawing && this.action !== 'roll') {
+      if (this.arrows <= 0) {
+        this.bowCd = 0.3;
+        g.audio.denied();
+        g.hud.toast('No arrows — rest at a shrine.', 1.6);
+      } else if (this.bowCd <= 0 && this.st >= K.BOW_COST) {
+        this.drawing = true;
+        this.drawCharge = 0;
+        g.audio.draw();
+      }
+    }
+    if (this.drawing) {
+      this.drawCharge = clamp(this.drawCharge + dt / K.BOW_DRAW_TIME, 0, 1);
+      const mw = g.mouseWorld();
+      let ang = Math.atan2(mw.y - this.my, mw.x - this.x);
+      if (Math.abs(mw.x - this.x) < 3) ang = this.facing > 0 ? 0 : Math.PI;
+      this.aimAng = ang;
+      this.facing = mw.x < this.x ? -1 : 1;
+      if (bowReleased) {
+        this.drawing = false;
+        this.fireArrow(Math.max(0.3, this.drawCharge));
+        this.drawCharge = 0;
+      }
     }
 
     // ---------------- integrate & collide
@@ -222,9 +253,20 @@ export class Player {
     else this.animState = 'idle';
   }
 
+  // Sword angles for the current swing, honouring air up/down attacks.
+  attackAngles() {
+    const c = K.COMBO[this.combo] || K.COMBO[0];
+    if (this.atkDir === 'up') return { a0: 1.15, a1: -1.85, r: c.r };
+    if (this.atkDir === 'down') return { a0: -0.85, a1: 1.95, r: c.r };
+    return { a0: c.a0, a1: c.a1, r: c.r };
+  }
+
   startAttack(i) {
     const g = this.g;
     this.swingId++;
+    if (!this.onGround && g.input.isDown('up')) this.atkDir = 'up';
+    else if (!this.onGround && g.input.isDown('down')) this.atkDir = 'down';
+    else this.atkDir = 'side';
     this.action = 'attack';
     this.combo = i;
     this.attackT = 0;
@@ -237,22 +279,21 @@ export class Player {
     g.audio.swing(i);
   }
 
-  fireBolt() {
+  fireArrow(charge = 1) {
     const g = this.g;
-    const mw = g.mouseWorld();
-    let ang = Math.atan2(mw.y - this.my, mw.x - this.x);
-    if (Math.abs(mw.x - this.x) < 3) ang = this.facing > 0 ? 0 : Math.PI;
-    this.facing = mw.x < this.x ? -1 : 1;
-    this.aimAng = ang;
-    const bx = this.x + Math.cos(ang) * 11;
-    const by = this.my + Math.sin(ang) * 11;
-    g.bolts.push(new Bolt(bx, by, Math.cos(ang) * K.BOLT_SPEED, Math.sin(ang) * K.BOLT_SPEED));
+    if (this.arrows <= 0) return;
+    const ang = this.aimAng;
+    const speed = lerp(K.ARROW_SPEED_MIN, K.ARROW_SPEED_MAX, charge);
+    const bx = this.x + Math.cos(ang) * 12;
+    const by = this.my + Math.sin(ang) * 12;
+    g.arrows.push(new Arrow(bx, by, Math.cos(ang) * speed, Math.sin(ang) * speed));
+    this.arrows--;
     this.bowCd = K.BOW_COOLDOWN;
     this.bowPose = 0.3;
     this.st -= K.BOW_COST;
     this.stDelay = K.ST_REGEN_DELAY;
-    g.audio.bow();
-    g.camera.shake(0.05);
+    g.audio.bow(charge);
+    g.camera.shake(0.04);
   }
 
   damage(n, dir) {
@@ -263,6 +304,7 @@ export class Player {
     this.vx = dir * 120;
     this.vy = -120;
     this.action = null;
+    this.drawing = false;
     this.g.audio.hurt();
     this.g.camera.shake(0.3);
     if (this.hp <= 0) {
@@ -376,6 +418,11 @@ export class Player {
       x.restore();
       return;
     }
+    if (this.sitting) {
+      this.drawSit(x, time);
+      x.restore();
+      return;
+    }
 
     x.scale(p.facing, 1);
 
@@ -392,13 +439,18 @@ export class Player {
     const legSwing = walking ? Math.sin(ph) * 1.4 : 0;
     const airbone = !this.onGround && this.action === null;
 
-    // ---- crossbow strapped on the back (hidden while aiming)
-    if (this.bowPose <= 0) {
+    // ---- arrow quiver on the back (hidden while drawing)
+    if (!this.drawing && this.bowPose <= 0) {
+      this.drawQuiver(x, bob);
+    }
+
+    // ---- longbow carried low in the off hand (hidden while drawing)
+    if (!this.drawing && this.bowPose <= 0) {
       x.save();
-      x.translate(-3, -17 + bob * 0.3);
-      x.rotate(-0.95);
-      x.scale(0.85, 0.85);
-      this.drawCrossbow(x);
+      x.translate(-4.5, -11 + bob * 0.4);
+      x.rotate(1.15 + Math.sin(time * 2 + ph) * 0.05);
+      x.scale(0.8, 0.8);
+      this.drawBow(x, 0);
       x.restore();
     }
 
@@ -523,15 +575,16 @@ export class Player {
 
     // ---- sword arm
     const c = this.action === 'attack' ? K.COMBO[this.combo] : null;
+    const ang = this.attackAngles();
     let theta = IDLE_SWORD;
     if (this.action === 'attack' && c) {
       const t = this.attackT;
       if (t < c.windup) {
-        theta = lerp(IDLE_SWORD, c.a0, easeOut(t / c.windup));
+        theta = lerp(IDLE_SWORD, ang.a0, easeOut(t / c.windup));
       } else if (t < c.windup + c.active) {
-        theta = lerp(c.a0, c.a1, easeOut((t - c.windup) / c.active));
+        theta = lerp(ang.a0, ang.a1, easeOut((t - c.windup) / c.active));
       } else {
-        theta = lerp(c.a1, IDLE_SWORD, easeOut((t - c.windup - c.active) / c.recover));
+        theta = lerp(ang.a1, IDLE_SWORD, easeOut((t - c.windup - c.active) / c.recover));
       }
     } else if (!this.onGround) {
       theta = 1.85;
@@ -547,7 +600,7 @@ export class Player {
     x.lineTo(handX, handY);
     x.stroke();
 
-    if (this.bowPose <= 0) {
+    if (this.bowPose <= 0 && !this.drawing) {
     x.save();
     x.translate(handX, handY);
     x.rotate(theta);
@@ -568,51 +621,176 @@ export class Player {
     x.restore();
     }
 
-    // ---- aiming crossbow
-    if (this.bowPose > 0) {
+    // ---- drawing / just-loosed bow pose
+    if (this.drawing || this.bowPose > 0) {
       const local = p.facing === 1 ? this.aimAng : Math.PI - this.aimAng;
+      const gx = 4 + Math.cos(local) * 7;
+      const gy = -17.5 + Math.sin(local) * 7;
       x.strokeStyle = robeLite;
-      x.lineWidth = 2;
+      x.lineWidth = 2.1;
       x.beginPath();
-      x.moveTo(2, -19 + bob); x.lineTo(5, -17.5);
-      x.moveTo(2, -16 + bob); x.lineTo(4, -16.5);
+      x.moveTo(2, -19 + bob); x.lineTo(gx, gy);            // bow arm
+      x.moveTo(2, -18 + bob); x.lineTo(1 + Math.cos(local) * 2, -18.5 + Math.sin(local) * 2); // draw arm
       x.stroke();
       x.save();
-      x.translate(5, -16.5);
+      x.translate(gx, gy);
       x.rotate(local);
-      x.scale(1.25, 1.25);
-      this.drawCrossbow(x);
+      x.scale(1.18, 1.18);
+      this.drawBow(x, this.drawing ? this.drawCharge : 0);
       x.restore();
     }
 
     x.restore();
   }
 
-  drawCrossbow(x) {
-    // wooden stock (long, warm brown reads against the dark robe)
-    x.fillStyle = C.woodLight;
-    x.fillRect(-3, -1.4, 13, 2.8);
-    x.fillStyle = C.woodDark;
-    x.fillRect(-3, 0.6, 13, 0.9);
-    // steel prod: dark limbs with a bright edge so the T shape reads
-    x.strokeStyle = '#66738a';
-    x.lineWidth = 2.2;
+  // Curved longbow: limbs arc forward, string pulls back with the draw.
+  // Origin = grip, +x = aim direction. `pull` 0..1 (0 = string at rest).
+  drawBow(x, pull = 0) {
+    const tipT = -10, tipB = 10;
+    // limbs
+    x.strokeStyle = C.woodLight;
+    x.lineWidth = 1.8;
     x.beginPath();
-    x.moveTo(8, 0);
-    x.lineTo(5, -4.5);
-    x.moveTo(8, 0);
-    x.lineTo(5, 4.5);
+    x.moveTo(0, tipT);
+    x.quadraticCurveTo(3.4, 0, 0, tipB);
     x.stroke();
-    // string
-    x.strokeStyle = 'rgba(216,205,176,0.85)';
+    x.strokeStyle = C.woodDark;
     x.lineWidth = 0.8;
     x.beginPath();
-    x.moveTo(5, -4.5);
-    x.lineTo(5, 4.5);
+    x.moveTo(0.9, tipT + 1);
+    x.quadraticCurveTo(4.1, 0, 0.9, tipB - 1);
     x.stroke();
-    // loaded bolt
+    // grip wrap
+    x.fillStyle = '#3a2c1e';
+    x.fillRect(0.4, -2, 2.2, 4);
+    // string to the nock point
+    const nx = -3.4 * pull;
+    x.strokeStyle = 'rgba(216,205,176,0.9)';
+    x.lineWidth = 0.8;
+    x.beginPath();
+    x.moveTo(0, tipT); x.lineTo(nx, 0);
+    x.lineTo(0, tipB);
+    x.stroke();
+    // nocked arrow while drawing
+    if (pull > 0) {
+      x.fillStyle = C.woodLight;
+      x.fillRect(nx, -0.6, 11, 1.2);
+      x.fillStyle = C.steelEdge;
+      x.beginPath();
+      x.moveTo(nx + 11, -1.2); x.lineTo(nx + 14, 0); x.lineTo(nx + 11, 1.2);
+      x.closePath(); x.fill();
+      x.fillStyle = '#b8a888';
+      x.beginPath();
+      x.moveTo(nx, 0); x.lineTo(nx + 3, -1.8); x.lineTo(nx + 3, 0);
+      x.moveTo(nx, 0); x.lineTo(nx + 3, 1.8); x.lineTo(nx + 3, 0);
+      x.fill();
+    }
+  }
+
+  // Quiver of arrows slung on the back.
+  drawQuiver(x, bob) {
+    x.save();
+    x.translate(-3.5, -14 + bob * 0.3);
+    x.rotate(-0.35);
+    // arrow shafts + fletchings above the rim
+    x.strokeStyle = C.woodLight;
+    x.lineWidth = 1.1;
+    for (const dx of [-1.6, 0, 1.6]) {
+      x.beginPath();
+      x.moveTo(dx, 0); x.lineTo(dx * 1.4, -7);
+      x.stroke();
+      x.fillStyle = '#b8a888';
+      x.beginPath();
+      x.moveTo(dx * 1.4, -7);
+      x.lineTo(dx * 1.4 - 1.4, -8.6);
+      x.lineTo(dx * 1.4 + 1.2, -8.2);
+      x.closePath(); x.fill();
+    }
+    // leather cup
+    x.fillStyle = '#4a3421';
+    x.fillRect(-2.8, -1, 5.6, 8);
+    x.fillStyle = '#2e2015';
+    x.fillRect(-2.8, 5, 5.6, 2);
+    x.fillStyle = C.goldDim;
+    x.fillRect(-2.8, -1, 5.6, 1);
+    x.restore();
+  }
+
+  // Seated at a shrine: legs folded out, head bowed, sword planted ahead.
+  drawSit(x, time) {
+    x.save();
+    x.scale(this.facing, 1);
+    const breathe = Math.sin(time * 1.5) * 0.4;
+    // cape pooled behind
+    x.fillStyle = C.capeDark;
+    x.beginPath();
+    x.moveTo(-3, -15);
+    x.lineTo(-9, 0);
+    x.lineTo(2, 0);
+    x.closePath(); x.fill();
+    // seated robe mass
+    x.fillStyle = C.robe1;
+    x.beginPath();
+    x.moveTo(-5, -14 + breathe);
+    x.lineTo(4, -14 + breathe);
+    x.lineTo(6, -5);
+    x.lineTo(9, -1);
+    x.lineTo(4, 0);
+    x.lineTo(-6, 0);
+    x.lineTo(-7, -4);
+    x.closePath(); x.fill();
+    x.fillStyle = C.robe0;
+    x.beginPath();
+    x.moveTo(1, -14 + breathe);
+    x.lineTo(4, -14 + breathe);
+    x.lineTo(6, -5);
+    x.lineTo(9, -1);
+    x.lineTo(5, -1);
+    x.lineTo(2, -6);
+    x.closePath(); x.fill();
+    // folded legs + boots pointing forward
+    x.fillStyle = C.robe1;
+    x.fillRect(-1, -3.5, 11, 3);
+    x.fillStyle = C.boot;
+    x.fillRect(9, -3.5, 3.4, 2.6);
+    x.fillRect(7.5, -1.2, 3.4, 2);
+    // bowed head inside the hood
+    const hy = -14 + breathe;
+    x.fillStyle = C.robe2;
+    x.beginPath();
+    x.moveTo(-4, hy);
+    x.lineTo(4, hy);
+    x.lineTo(3, hy - 6);
+    x.lineTo(1, hy - 10);
+    x.lineTo(-2, hy - 7);
+    x.closePath(); x.fill();
+    x.fillStyle = '#04050a';
+    x.beginPath();
+    x.moveTo(0, hy); x.lineTo(3.4, hy);
+    x.lineTo(2.8, hy - 3.4);
+    x.lineTo(0, hy - 4);
+    x.closePath(); x.fill();
+    x.fillStyle = C.eye;
+    x.globalAlpha = 0.8;
+    x.fillRect(1.7, hy - 2.2, 1.2, 0.9);
+    x.globalAlpha = 1;
+    // sword planted point-down in front, hands resting on the pommel
+    x.fillStyle = C.steel1;
+    x.fillRect(12.4, -13, 1.7, 12);
     x.fillStyle = C.steelEdge;
-    x.fillRect(-1, -0.5, 8, 1);
+    x.fillRect(12.4, -13, 0.7, 12);
+    x.fillStyle = C.gold;
+    x.fillRect(10.6, -14.6, 5.2, 1.6);
+    x.fillStyle = C.woodDark;
+    x.fillRect(12.5, -18, 1.5, 3.4);
+    x.fillStyle = C.gold;
+    x.fillRect(12.2, -19.2, 2.1, 1.6);
+    x.strokeStyle = C.robe2;
+    x.lineWidth = 2;
+    x.beginPath();
+    x.moveTo(2, -11 + breathe); x.lineTo(12.8, -16.5);
+    x.stroke();
+    x.restore();
   }
 
   drawRoll(x, time) {

@@ -29,12 +29,17 @@ most browsers, so prefer the command above).
 | Roll (i-frames) | C                   |
 | Sprint          | Shift               |
 | Sword attack    | J or left mouse     |
-| Crossbow (aim with mouse) | K or right mouse |
-| Interact (rest at shrine / gate) | E       |
-| Pause           | Esc or P            |
+| Air slash down / up | hold S / W in air + attack |
+| Bow (hold to draw, release to loose; aim with mouse) | hold K or right mouse |
+| Interact (sit at shrine / gate) | E       |
+| Pause menu      | Esc or P            |
+| Settings        | Tab                 |
 | Mute            | M                   |
 | Hide help       | H                   |
 | Rise again after death | R              |
+
+Arrows are finite (40) — sitting at a shrine refills them. Sword swings and
+arrows smash candle clusters (their light goes out).**
 
 ## The world
 
@@ -45,8 +50,14 @@ carved into a hill (second shrine inside) → the sealed gate.
 
 Soulslike systems already in place: stamina for attacks/rolls/shots, roll
 i-frames and a 3-hit sword combo with input buffering, coyote time + jump
-buffering, one-way platforms, resting refills HP and moves your respawn point,
-death sends you back to the last shrine.
+buffering, one-way platforms, sitting at a shrine (the Penitent really sits —
+HP/stamina/arrows refill while seated, and your respawn point moves) and
+death sends you back to the last shrine. Airborne sword attacks go up with
+W held and down with S held.
+
+Settings (Tab, or from the pause menu): sound, graphics quality
+(Low/Medium/High — High adds film grain, foreground grass & stones, denser
+fog/ash/embers), screen shake, control hints, fullscreen.
 
 Training effigies stand in the world so combat feel can be tested before real
 enemies exist.
@@ -60,7 +71,7 @@ src/core/             engine: constants, palette, gfx helpers, RNG, input,
                       camera, particles, dynamic lighting, parallax sky,
                       procedural sprites (tiles/decor/flames)
 src/game/             level generation + static pre-render, player controller
-                      (physics + code-drawn character), bolts, effigies,
+                      (physics + code-drawn character), arrows, effigies,
                       synthesized WebAudio, HUD, game orchestration
 tools/headless.js     render the game in Node (@napi-rs/canvas) -> shots/*.png
 tools/qa.js           scripted gameplay QA: walk/stair test, full bot

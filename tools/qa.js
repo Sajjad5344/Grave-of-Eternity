@@ -92,16 +92,21 @@ check('game starts in play state', game.state === 'play');
     game.prompt ? game.prompt.label : 'no prompt');
 }
 
-// ------------------------------------------------- C: rest at the shrine
+// ------------------------------------------------- C: sit at the shrine
 {
   const altar = lvl.altars[0];
   teleport(altar.x, altar.y);
-  p.hp = 35; p.st = 10;
+  p.hp = 35; p.st = 10; p.arrows = 3;
   tap('KeyE');
+  check('resting actually sits (no fade to black)', p.sitting === true && game.fade === 0,
+    `sitting=${p.sitting} fade=${game.fade.toFixed(2)}`);
   step(90);
-  check('shrine restores hp/stamina and sets respawn',
-    p.hp === p.maxhp && p.st === p.maxst && game.respawnPoint.x === altar.x,
-    `hp=${p.hp} respawn.x=${game.respawnPoint.x}`);
+  check('sitting restores hp/stamina/arrows and sets respawn',
+    p.hp === p.maxhp && p.st === p.maxst && p.arrows === 40 && game.respawnPoint.x === altar.x,
+    `hp=${p.hp} arrows=${p.arrows} respawn.x=${game.respawnPoint.x}`);
+  setKey('KeyD', true); step(3); setKey('KeyD', false);
+  check('moving stands up from the shrine', p.sitting === false);
+  step(20);
 }
 
 // ------------------------------------------------- D: roll costs stamina + iframes
@@ -127,17 +132,30 @@ check('game starts in play state', game.state === 'play');
     `swing=${p.swingId} effigy.lastSwing=${e.lastSwing}`);
 }
 
-// ------------------------------------------------- F: crossbow bolt hits it
+// ------------------------------------------------- F: bow — draw, loose, hit
 {
   const e = game.effigies[0];
   teleport(e.x - 80, e.y);
   const cam = game.camera;
   game.input.mouse.x = e.x - cam.left;
   game.input.mouse.y = (e.y - 16) - cam.top;
+  const arrowsBefore = p.arrows;
+  setKey('KeyK', true);
+  step(36); // ~0.6s draw
+  const wasDrawing = p.drawing === true && p.drawCharge > 0.8;
+  setKey('KeyK', false); // release -> loose
+  step(2);
+  check('holding the bow key draws it (charge builds)', wasDrawing, `charge=${p.drawCharge.toFixed(2)}`);
+  check('loosing consumes exactly one arrow', p.arrows === arrowsBefore - 1, `arrows=${p.arrows}`);
   let maxWobble = 0;
-  tap('KeyK');
   for (let i = 0; i < 40; i++) { step(1); maxWobble = Math.max(maxWobble, Math.abs(e.a), Math.abs(e.av)); }
-  check('crossbow bolt strikes the effigy', maxWobble > 0.05, `maxWobble=${maxWobble.toFixed(2)}`);
+  check('arrow strikes the effigy', maxWobble > 0.05, `maxWobble=${maxWobble.toFixed(2)}`);
+  step(20);
+  // empty quiver refuses to draw
+  p.arrows = 0;
+  setKey('KeyK', true); step(3); setKey('KeyK', false); step(2);
+  check('empty quiver cannot draw', p.drawing === false && p.arrows === 0);
+  p.arrows = 40;
   step(20);
 }
 
@@ -152,6 +170,54 @@ check('game starts in play state', game.state === 'play');
   step(10);
   check('respawn restores play with full hp', game.state === 'play' && p.hp === p.maxhp && !p.dead,
     `state=${game.state} hp=${p.hp}`);
+}
+
+// ------------------------------------------------- H: air directional sword attacks
+{
+  teleport(lvl.spawnPx.x + 40, lvl.spawnPx.y);
+  setKey('Space', true); step(9); setKey('Space', false);
+  setKey('KeyS', true);
+  tap('KeyJ');
+  check('airborne + S + attack = downward slash', p.atkDir === 'down', `atkDir=${p.atkDir}`);
+  setKey('KeyS', false);
+  step(50);
+  teleport(lvl.spawnPx.x + 40, lvl.spawnPx.y);
+  setKey('Space', true); step(9); setKey('Space', false);
+  setKey('KeyW', true);
+  tap('KeyJ');
+  check('airborne + W + attack = upward slash', p.atkDir === 'up', `atkDir=${p.atkDir}`);
+  setKey('KeyW', false);
+  step(50);
+}
+
+// ------------------------------------------------- I: sword breaks a candle
+{
+  const it = lvl.decor.find(d => d.breakable && !d.broken);
+  teleport(it.px - 22, it.py);
+  p.facing = 1;
+  tap('KeyJ');
+  step(18);
+  check('sword swing smashes the candle cluster', it.broken === true,
+    `broken=${it.broken} lightsLeft=${lvl.lights.filter(l => l.ref === it).length}`);
+  step(20);
+}
+
+// ------------------------------------------------- J: pause + settings menus
+{
+  tap('Escape');
+  check('Esc opens the pause menu', game.state === 'pause', `state=${game.state}`);
+  tap('KeyS'); // -> Settings row
+  tap('Enter');
+  check('Enter opens settings', game.state === 'settings', `state=${game.state}`);
+  tap('KeyS'); // -> Graphics row
+  const q0 = game.settings.quality;
+  tap('Enter');
+  check('graphics quality cycles in settings', game.settings.quality !== q0, `quality=${game.settings.quality}`);
+  tap('Escape');
+  check('Esc in settings returns to pause', game.state === 'pause', `state=${game.state}`);
+  tap('Escape');
+  check('Esc in pause resumes play', game.state === 'play', `state=${game.state}`);
+  step(10);
 }
 
 // ------------------------------------------------- render smoke test

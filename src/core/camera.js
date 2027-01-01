@@ -11,6 +11,7 @@ export class Camera {
     this.lookX = 0;
     this.lookY = 0;
     this.trauma = 0;
+    this.shakeEnabled = true;
     this.ox = 0;
     this.oy = 0;
     this.t = 0;
@@ -39,7 +40,7 @@ export class Camera {
     else this.y = (this.minY + this.maxY) / 2;
   }
 
-  shake(amount) { this.trauma = Math.min(1, this.trauma + amount); }
+  shake(amount) { if (this.shakeEnabled) this.trauma = Math.min(1, this.trauma + amount); }
 
   update(dt) {
     this.t += dt;

@@ -33,11 +33,17 @@ export const COMBO = [
   { windup: 0.14, active: 0.12, recover: 0.24, lunge: 90, a0: -1.55, a1: 1.25, r: 19, shake: 0.26 },
 ];
 
-// Crossbow
-export const BOW_COST = 10;
-export const BOW_COOLDOWN = 0.32;
-export const BOLT_SPEED = 330;
-export const BOLT_GRAV = 240;
+// Bow & arrows (finite ammo, refilled at shrines)
+export const BOW_COST = 8;
+export const BOW_COOLDOWN = 0.28;
+export const ARROW_MAX = 40;
+export const ARROW_SPEED_MIN = 210;
+export const ARROW_SPEED_MAX = 380;
+export const ARROW_GRAV = 200;
+export const BOW_DRAW_TIME = 0.55;   // seconds of holding for a full draw
+// Legacy aliases (older code paths)
+export const BOLT_SPEED = ARROW_SPEED_MAX;
+export const BOLT_GRAV = ARROW_GRAV;
 
 // Vitality
 export const MAX_HP = 100;

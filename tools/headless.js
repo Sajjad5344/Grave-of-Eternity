@@ -71,14 +71,15 @@ stepN(9);
 shot('08-roll');
 stepN(30);
 
-// --- crossbow
+// --- longbow: hold to draw, release to loose
 game.input.mouse.x = VIEW_W * 0.8;
 game.input.mouse.y = VIEW_H * 0.35;
-key('KeyK');
+game.input.keyDown('KeyK');
+stepN(30);
+shot('09-draw');
+game.input.keyUp('KeyK');
 stepN(8);
-shot('09-bow');
-stepN(25);
-shot('10-bolt');
+shot('10-arrow');
 hold('KeyD', 30);
 
 // --- area tour (teleport)
@@ -109,5 +110,72 @@ key('KeyJ');
 stepN(8);
 shot('16-effigy-hit');
 stepN(30);
+
+// --- sitting at the shrine (altars[0] at tx=4)
+{
+  const a = game.level.altars[0];
+  game.player.x = a.x; game.player.y = a.y;
+  game.player.vx = 0; game.player.vy = 0;
+  game.camera.snap(a.x, a.y - 8);
+  stepN(15);
+  key('KeyE');
+  stepN(45);
+  shot('17-sit');
+  hold('KeyD', 25);
+}
+
+// --- air attacks: down (S) and up (W)
+{
+  game.player.x = 150; game.player.y = 432;
+  game.player.vx = 0; game.player.vy = 0;
+  game.camera.snap(150, 420);
+  stepN(10);
+  key('Space');
+  stepN(9);
+  game.input.keyDown('KeyS');
+  key('KeyJ');
+  stepN(5);
+  shot('18-air-down');
+  game.input.keyUp('KeyS');
+  stepN(45);
+  game.player.x = 150; game.player.y = 432;
+  game.player.vx = 0; game.player.vy = 0;
+  game.camera.snap(150, 420);
+  stepN(10);
+  key('Space');
+  stepN(9);
+  game.input.keyDown('KeyW');
+  key('KeyJ');
+  stepN(5);
+  shot('19-air-up');
+  game.input.keyUp('KeyW');
+  stepN(45);
+}
+
+// --- breaking a candle cluster
+{
+  const it = game.level.decor.find(d => d.breakable && !d.broken);
+  game.player.x = it.px - 20; game.player.y = it.py;
+  game.player.vx = 0; game.player.vy = 0;
+  game.player.facing = 1;
+  game.camera.snap(it.px - 10, it.py - 8);
+  stepN(12);
+  key('KeyJ');
+  stepN(9);
+  shot('20-candle-break');
+  stepN(30);
+}
+
+// --- pause + settings menus
+key('Escape');
+stepN(5);
+shot('21-pause');
+key('KeyS');
+key('Enter');
+stepN(5);
+shot('22-settings');
+key('Escape');
+key('Escape');
+stepN(5);
 
 console.log('done');

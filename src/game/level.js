@@ -22,6 +22,8 @@ export class Level {
     this.decor = [];
     this.lights = [];
     this.darkZones = [];
+    this.foreground = [];
+    this.puddles = [];
     this.effigies = [];
     this.altars = [];
     this.door = null;
@@ -32,6 +34,7 @@ export class Level {
 
     this.buildTiles();
     this.buildDecor();
+    this.buildGroundDetail(rng);
 
     this.staticCanvas = makeCanvas(this.W * TILE, this.H * TILE);
     this.renderStatic();
@@ -169,16 +172,28 @@ export class Level {
     this.door = { x: 119 * TILE + 4, y: 27 * TILE, r: 42 };
     this.decor.push({ type: 'door', px: 122.5 * TILE + 8, py: this.door.y, seed: 5 });
 
-    // Candles
+    // Candles (breakable props)
     for (const tx of [6, 11, 25, 39, 49, 57, 70, 76, 81, 112, 118]) {
       const it = S('candle', tx);
       it.tips = d.candle.tips;
       it.img = d.candle.img;
+      it.breakable = true;
+      it.broken = false;
     }
     for (const tx of [88, 92, 96, 100]) {
       const it = S('candleTall', tx);
       it.tips = d.candleTall.tips;
       it.img = d.candleTall.img;
+      it.breakable = true;
+      it.broken = false;
+    }
+
+    // Hanging vines (crypt ceiling + terrace arches)
+    for (const tx of [88, 95, 102]) {
+      this.decor.push({ type: 'vine', px: tx * TILE + 8, py: 24 * TILE, seed: tx });
+    }
+    for (const tx of [27, 35]) {
+      this.decor.push({ type: 'vine', px: tx * TILE + 8, py: 23 * TILE - 72, seed: tx });
     }
 
     // Chandelier in the crypt
@@ -205,6 +220,7 @@ export class Level {
           x: it.px - it.img.width / 2 + tip.x,
           y: anchorTop ? it.py + tip.y : it.py - h + tip.y,
           r, tint, a, emit: emit || 0,
+          ref: it,
           seed: it.seed + tip.x,
         });
       }
@@ -226,6 +242,30 @@ export class Level {
     );
   }
 
+  buildGroundDetail(rng) {
+    // Rain puddles on the flat outdoor runs (surface row from the profile).
+    for (const [a, b] of [[3, 17], [25, 39], [49, 57], [70, 82], [110, 117]]) {
+      for (let i = 0; i < 2; i++) {
+        const tx = a + rng.int(0, b - a);
+        this.puddles.push({
+          px: tx * TILE + 8, py: this.groundYAt(tx) * TILE,
+          w: rng.range(20, 40), seed: rng.range(0, 100),
+        });
+      }
+    }
+    // Foreground silhouettes: swaying grass tufts + occasional broken stone.
+    for (let tx = 2; tx < 127; tx++) {
+      const gy = this.groundYAt(tx);
+      // only where the tile below the surface is really solid ground
+      if (this.get(tx, gy) !== 1) continue;
+      if (rng.chance(0.17)) {
+        this.foreground.push({ type: 'grass', px: tx * TILE + rng.int(2, 14), py: gy * TILE, seed: rng.range(0, 100), h: rng.range(7, 13) });
+      } else if (rng.chance(0.035)) {
+        this.foreground.push({ type: 'fgstone', px: tx * TILE + 8, py: gy * TILE, seed: rng.range(0, 100), h: rng.range(8, 15) });
+      }
+    }
+  }
+
   // ---------------------------------------------------------- render ----
 
   renderStatic() {
@@ -243,7 +283,7 @@ export class Level {
           const above = this.get(tx, ty - 1);
           if (above !== 1) {
             const moss = hash2(tx, ty, 5) < 0.3;
-            const idx = moss ? 3 + Math.floor(hash2(tx, ty, 6) * 2) : Math.floor(hash2(tx, ty, 6) * 3);
+            const idx = moss ? 4 + Math.floor(hash2(tx, ty, 6) * 2) : Math.floor(hash2(tx, ty, 6) * 4);
             x.drawImage(T.stoneTop[idx], px, py);
           } else {
             const idx = Math.floor(hash2(tx, ty, 6) * T.stone.length);
@@ -290,7 +330,10 @@ export class Level {
           break;
         case 'candle':
         case 'candleTall':
-          x.drawImage(it.img, it.px - 8, it.py - it.img.height);
+          // drawn per-frame in drawFront (breakable)
+          break;
+        case 'vine':
+          x.drawImage(this.dec.vine, it.px - 13, it.py);
           break;
         // banners & flames are animated -> drawn per frame
       }
@@ -299,9 +342,65 @@ export class Level {
 
   // Per-frame world-space decor (called with the camera translate applied).
   drawFront(x, time) {
+    // puddles with a moonlit shimmer
+    for (const pd of this.puddles) {
+      x.fillStyle = 'rgba(110,140,190,0.13)';
+      x.beginPath();
+      x.ellipse(pd.px, pd.py + 1.5, pd.w / 2, 2.6, 0, 0, Math.PI * 2);
+      x.fill();
+      const sh = 0.5 + Math.sin(time * 2.2 + pd.seed) * 0.5;
+      x.fillStyle = `rgba(180,200,235,${0.10 + sh * 0.10})`;
+      x.fillRect(pd.px - pd.w * 0.22 + sh * 3, pd.py + 0.8, pd.w * 0.3, 1);
+    }
     for (const it of this.decor) {
       if (it.type === 'banner') {
         drawBanner(x, this.dec.banner, it.px, it.py, time, it.seed);
+      } else if ((it.type === 'candle' || it.type === 'candleTall') && !it.broken) {
+        x.drawImage(it.img, it.px - it.img.width / 2, it.py - it.img.height);
+      } else if (it.type === 'chandelier') {
+        // warm shaft of light falling from the chandelier
+        const fl = 0.85 + Math.sin(time * 9 + it.seed) * 0.15;
+        const g = x.createLinearGradient(it.px, it.py + 8, it.px, it.py + 96);
+        g.addColorStop(0, `rgba(255,190,110,${0.10 * fl})`);
+        g.addColorStop(1, 'rgba(255,190,110,0)');
+        x.fillStyle = g;
+        x.beginPath();
+        x.moveTo(it.px - 15, it.py + 8);
+        x.lineTo(it.px + 15, it.py + 8);
+        x.lineTo(it.px + 34, it.py + 96);
+        x.lineTo(it.px - 34, it.py + 96);
+        x.closePath();
+        x.fill();
+      }
+    }
+  }
+
+  // Dark foreground silhouettes (drawn after the actors for depth).
+  drawForeground(x, time) {
+    x.lineCap = 'round';
+    for (const fg of this.foreground) {
+      if (fg.type === 'grass') {
+        const sway = Math.sin(time * 1.8 + fg.seed * 3.1) * 2;
+        x.strokeStyle = 'rgba(10,15,26,0.9)';
+        x.lineWidth = 1.3;
+        for (let b = -2; b <= 2; b++) {
+          x.beginPath();
+          x.moveTo(fg.px + b * 1.8, fg.py);
+          x.quadraticCurveTo(
+            fg.px + b * 1.8 + sway * 0.4, fg.py - fg.h * 0.6,
+            fg.px + b * 2.4 + sway + b, fg.py - fg.h * (0.8 + Math.abs(b) * -0.08),
+          );
+          x.stroke();
+        }
+      } else {
+        x.fillStyle = 'rgba(11,16,28,0.92)';
+        x.beginPath();
+        x.moveTo(fg.px - 5, fg.py);
+        x.lineTo(fg.px - 5, fg.py - fg.h + 4);
+        x.arc(fg.px, fg.py - fg.h + 4, 5, Math.PI, 0);
+        x.lineTo(fg.px + 5, fg.py);
+        x.closePath();
+        x.fill();
       }
     }
   }
@@ -309,6 +408,7 @@ export class Level {
   // Candle flames + gate glow, drawn after the actor for a warm rim light.
   drawFlames(x, time, drawFlameFn) {
     for (const it of this.decor) {
+      if (it.broken) continue;
       if (it.type !== 'candle' && it.type !== 'candleTall' && it.type !== 'chandelier') continue;
       const anchorTop = it.type === 'chandelier';
       for (const tip of it.tips) {

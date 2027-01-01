@@ -19,6 +19,8 @@ export const BIND = {
   mute: ['KeyM'],
   help: ['KeyH'],
   pause: ['Escape', 'KeyP'],
+  settings: ['Tab'],
+  confirm: ['Enter', 'Space'],
 };
 
 export class Input {
@@ -27,6 +29,8 @@ export class Input {
     this.edge = new Set();
     this.mouse = { x: VIEW_W / 2, y: VIEW_H / 2, left: false, right: false };
     this.medge = new Set();
+    this.rel = new Set();
+    this.mrel = new Set();
     this.anyKey = false;
     this._view = null;
   }
@@ -35,7 +39,7 @@ export class Input {
     this._view = view;
     if (typeof window === 'undefined') return; // headless renderer
     window.addEventListener('keydown', (e) => {
-      if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+      if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) e.preventDefault();
       if (e.repeat) return;
       this.keyDown(e.code);
     });
@@ -63,6 +67,7 @@ export class Input {
 
   _mouseBtn(btn, isDown) {
     if (isDown && !this.mouse[btn]) this.medge.add(btn);
+    if (!isDown && this.mouse[btn]) this.mrel.add(btn);
     this.mouse[btn] = isDown;
   }
 
@@ -74,12 +79,19 @@ export class Input {
     this.anyKey = true;
   }
 
-  keyUp(code) { this.down.delete(code); }
+  keyUp(code) {
+    if (this.down.has(code)) {
+      this.down.delete(code);
+      this.rel.add(code);
+    }
+  }
 
   reset() {
     this.down.clear();
     this.edge.clear();
     this.medge.clear();
+    this.rel.clear();
+    this.mrel.clear();
     this.mouse.left = false;
     this.mouse.right = false;
   }
@@ -98,6 +110,17 @@ export class Input {
 
   mousePressed(btn) { return this.medge.has(btn); }
 
+  // True on the frame a binding was released (for draw-and-release bows).
+  released(action) {
+    const codes = BIND[action];
+    if (codes) for (let i = 0; i < codes.length; i++) if (this.rel.has(codes[i])) return true;
+    return false;
+  }
+
+  mouseReleased(btn) { return this.mrel.has(btn); }
+
+  bowHeld() { return this.isDown('bow') || this.mouse.right; }
+
   axis() {
     let a = 0;
     if (this.isDown('left')) a -= 1;
@@ -108,5 +131,7 @@ export class Input {
   endFrame() {
     this.edge.clear();
     this.medge.clear();
+    this.rel.clear();
+    this.mrel.clear();
   }
 }

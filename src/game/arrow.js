@@ -1,10 +1,10 @@
-// Crossbow bolt projectile.
+// Arrow projectile — wooden shaft, steel bodkin tip, feather fletching.
 
-import { clamp, TAU } from '../core/gfx.js';
+import { clamp } from '../core/gfx.js';
 import { C } from '../core/theme.js';
 import * as K from '../core/constants.js';
 
-export class Bolt {
+export class Arrow {
   constructor(x, y, vx, vy) {
     this.x = x; this.y = y;
     this.px = x; this.py = y;
@@ -22,29 +22,32 @@ export class Bolt {
       if (this.stuck <= 0) this.dead = true;
       return;
     }
-    if (this.t > 3.5) { this.dead = true; return; }
+    if (this.t > 3) { this.dead = true; return; }
 
-    this.vy += K.BOLT_GRAV * dt;
+    this.vy += K.ARROW_GRAV * dt;
     this.px = this.x; this.py = this.y;
     this.x += this.vx * dt;
     this.y += this.vy * dt;
 
     this.trailT -= dt;
     if (this.trailT <= 0) {
-      this.trailT = 0.03;
+      this.trailT = 0.035;
       g.particles.add({
-        x: this.x, y: this.y, vx: 0, vy: 0, life: 0.22,
-        size: 1, color: '#8fa1b1', alpha: 0.5, kind: 'circ',
+        x: this.x, y: this.y, vx: 0, vy: 0, life: 0.18,
+        size: 0.8, color: '#9a8a68', alpha: 0.4, kind: 'circ',
       });
     }
+
+    // breakable ground props (candles etc.)
+    if (g.breakDecorAt(this.x, this.y)) { this.dead = true; return; }
 
     // tiles
     if (g.level.solidAtPx(this.x, this.y)) {
       this.x = this.px; this.y = this.py;
-      this.stuck = 1.4;
+      this.stuck = 0.8;
       g.audio.knock();
-      g.particles.burst(this.x, this.y, 5, {
-        speed: 26, life: 0.4, size: 1.2, color: '#6a7386', g: 120, spread: 3,
+      g.particles.burst(this.x, this.y, 4, {
+        speed: 24, life: 0.35, size: 1.1, color: '#6a7386', g: 120, spread: 3,
       });
       return;
     }
@@ -62,19 +65,26 @@ export class Bolt {
 
   // Drawn inside the camera-translated world pass, so use world coords.
   draw(x) {
-    const px = this.x, py = this.y;
-    const a = this.stuck > 0 ? clamp(this.stuck / 1.4, 0, 1) : clamp(1 - this.t / 3.5, 0, 1);
+    const a = this.stuck > 0 ? clamp(this.stuck / 0.8, 0, 1) : clamp(1 - this.t / 3, 0, 1);
     const ang = Math.atan2(this.vy, this.vx);
     x.save();
     x.globalAlpha = a;
-    x.translate(px, py);
+    x.translate(this.x, this.y);
     x.rotate(ang);
-    x.fillStyle = C.steel1;
-    x.fillRect(-4, -0.5, 8, 1);
+    // feather fletching
+    x.fillStyle = '#b8a888';
+    x.beginPath();
+    x.moveTo(-6, 0); x.lineTo(-3.2, -1.7); x.lineTo(-3.2, 0);
+    x.moveTo(-6, 0); x.lineTo(-3.2, 1.7); x.lineTo(-3.2, 0);
+    x.fill();
+    // wooden shaft
+    x.fillStyle = C.woodLight;
+    x.fillRect(-6, -0.6, 10, 1.2);
+    // steel tip
     x.fillStyle = C.steelEdge;
-    x.fillRect(2, -1, 2.5, 2);
-    x.fillStyle = C.cloth;
-    x.fillRect(-4.5, -1.5, 1.5, 3);
+    x.beginPath();
+    x.moveTo(4, -1.1); x.lineTo(7, 0); x.lineTo(4, 1.1);
+    x.closePath(); x.fill();
     x.restore();
   }
 }

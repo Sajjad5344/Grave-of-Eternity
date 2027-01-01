@@ -41,8 +41,15 @@ export class Game {
     this.camera.snap(this.player.x, this.player.y - 8);
 
     this.effigies = this.level.effigies.map(e => new Effigy(e.x, e.y, this.level.dec.effigy));
-    this.bolts = [];
+    this.arrows = [];
     this.slashes = [];
+
+    this.settings = { sound: true, quality: 'high', grain: true, shake: true, help: true };
+    this.menuSel = 0;
+    this.settingsReturn = 'pause';
+    this.camera.shakeEnabled = true;
+    this.crows = [];
+    this.crowT = 4;
 
     this.hud = new HUD(this);
     this.audio = new AudioBus();
@@ -83,11 +90,38 @@ export class Game {
     };
   }
 
-  spawnSlash(player, c) {
+  spawnSlash(player) {
+    const an = player.attackAngles();
     this.slashes.push({
       x: player.x, y: player.my, dir: player.facing,
-      a0: c.a0, a1: c.a1, r: c.r, t: 0, dur: 0.17,
+      a0: an.a0, a1: an.a1, r: an.r, t: 0, dur: 0.17,
     });
+  }
+
+  // Breakable ground props (candles): sword/arrows smash them, light dies.
+  breakDecorAt(px, py) {
+    for (const it of this.level.decor) {
+      if (!it.breakable || it.broken || !it.img) continue;
+      const half = it.img.width / 2 + 3;
+      if (Math.abs(px - it.px) < half && py > it.py - it.img.height - 3 && py < it.py + 3) {
+        this.breakDecor(it);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  breakDecor(it) {
+    it.broken = true;
+    this.level.lights = this.level.lights.filter(l => l.ref !== it);
+    this.particles.burst(it.px, it.py - 6, 10, {
+      speed: 42, life: 0.7, size: 1.5, color: '#e8dcc0', g: 240, spread: Math.PI * 2,
+    });
+    this.particles.burst(it.px, it.py - 8, 6, {
+      speed: 30, life: 0.5, size: 1.4, color: '#8a6a4a', g: 200, spread: Math.PI * 2,
+    });
+    this.audio.breakProp();
+    this.camera.shake(0.08);
   }
 
   onEffigyHit(e, kind, dir) {
@@ -110,7 +144,7 @@ export class Game {
 
   respawn() {
     this.player.reset(this.respawnPoint.x, this.respawnPoint.y);
-    this.bolts.length = 0;
+    this.arrows.length = 0;
     this.slashes.length = 0;
     this.camera.snap(this.player.x, this.player.y - 8);
     this.state = 'play';
@@ -119,8 +153,25 @@ export class Game {
   }
 
   startRest(altar) {
-    this.resting = { t: 0, altar, done: false };
+    const p = this.player;
+    this.resting = {
+      t: 0, altar, healed: false,
+      hp0: p.hp, st0: p.st, ar0: p.arrows,
+    };
+    p.x = altar.x - 22;
+    p.y = altar.y;
+    p.vx = 0; p.vy = 0;
+    p.facing = 1;
+    p.sitting = true;
+    p.drawing = false;
+    p.action = null;
+    this.respawnPoint = { x: altar.x, y: altar.y };
     this.audio.rest();
+  }
+
+  endRest() {
+    this.player.sitting = false;
+    this.resting = null;
   }
 
   // ------------------------------------------------------------- update ---
@@ -130,9 +181,13 @@ export class Game {
 
     if (this.input.pressed('mute')) {
       const m = this.audio.toggleMute();
+      this.settings.sound = !m;
       this.hud.toast(m ? 'Sound off' : 'Sound on', 1.2);
     }
-    if (this.input.pressed('help')) this.hud.showHelp = !this.hud.showHelp;
+    if (this.input.pressed('help')) {
+      this.settings.help = !this.settings.help;
+      this.hud.showHelp = this.settings.help;
+    }
 
     switch (this.state) {
       case 'title': {
@@ -141,9 +196,14 @@ export class Game {
         this.camera.x = VIEW_W / 2 + (Math.sin(this.time * 0.045) * 0.5 + 0.5) * span;
         this.camera.y = 300;
         this.fade = Math.max(0, this.fade - dt * 1.1);
-        if (this.input.anyKey) {
+        if (this.input.pressed('settings')) {
+          this.openSettings('title');
+        } else if (this.input.anyKey) {
           this.state = 'play';
           this.fade = 1;
+          this.player.reset(this.level.spawnPx.x, this.level.spawnPx.y);
+          this.respawnPoint = { x: this.level.spawnPx.x, y: this.level.spawnPx.y };
+          this.camera.snap(this.player.x, this.player.y - 8);
           this.audio.unlock();
           this.audio.ui();
         }
@@ -151,10 +211,28 @@ export class Game {
       }
       case 'play':
         this.updatePlay(dt);
-        if (this.input.pressed('pause')) { this.state = 'pause'; this.audio.ui(); }
+        if (this.input.pressed('settings')) {
+          this.openSettings('pause');
+        } else if (this.input.pressed('pause')) {
+          this.state = 'pause';
+          this.menuSel = 0;
+          this.audio.ui();
+        }
         break;
       case 'pause':
-        if (this.input.pressed('pause')) { this.state = 'play'; this.audio.ui(); }
+        if (this.input.pressed('pause')) {
+          this.state = 'play';
+          this.audio.ui();
+        } else {
+          this.updateMenu(this.hud.pauseRows(), (id) => this.activatePause(id));
+        }
+        break;
+      case 'settings':
+        if (this.input.pressed('pause')) {
+          this.closeSettings();
+        } else {
+          this.updateMenu(this.hud.settingsRows(), (id) => this.applySetting(id));
+        }
         break;
       case 'dead':
         this.deathT += dt;
@@ -168,29 +246,111 @@ export class Game {
     this.input.endFrame();
   }
 
+  openSettings(ret) {
+    this.settingsReturn = ret;
+    this.state = 'settings';
+    this.menuSel = 0;
+    this.audio.ui();
+  }
+
+  closeSettings() {
+    if (this.settingsReturn === 'title') {
+      this.state = 'title';
+    } else {
+      this.state = 'pause';
+      this.menuSel = 1;
+    }
+    this.audio.ui();
+  }
+
+  updateMenu(rows, onPick) {
+    const inp = this.input;
+    if (inp.pressed('up')) { this.menuSel = (this.menuSel + rows.length - 1) % rows.length; this.audio.ui(); }
+    if (inp.pressed('down')) { this.menuSel = (this.menuSel + 1) % rows.length; this.audio.ui(); }
+    if (inp.mousePressed('left')) {
+      const r = this.hud.rowAt(this.hud.menuRects(rows), inp.mouse.x, inp.mouse.y);
+      if (r >= 0) { this.menuSel = r; onPick(rows[r].id); return; }
+    }
+    if (inp.pressed('confirm') || inp.pressed('interact')) onPick(rows[this.menuSel].id);
+  }
+
+  activatePause(id) {
+    this.audio.ui();
+    if (id === 'resume') this.state = 'play';
+    else if (id === 'settings') this.openSettings('pause');
+    else if (id === 'title') {
+      this.state = 'title';
+      this.fade = 1;
+    }
+  }
+
+  applySetting(id) {
+    const s = this.settings;
+    if (id === 'back') { this.closeSettings(); return; }
+    if (id === 'sound') {
+      const m = this.audio.toggleMute();
+      s.sound = !m;
+    } else if (id === 'quality') {
+      const order = ['low', 'medium', 'high'];
+      s.quality = order[(order.indexOf(s.quality) + 1) % order.length];
+    } else if (id === 'grain') {
+      s.grain = !s.grain;
+    } else if (id === 'shake') {
+      s.shake = !s.shake;
+      this.camera.shakeEnabled = s.shake;
+    } else if (id === 'help') {
+      s.help = !s.help;
+      this.hud.showHelp = s.help;
+    } else if (id === 'fullscreen') {
+      try {
+        if (typeof document !== 'undefined') {
+          if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+          else if (this.view.requestFullscreen) this.view.requestFullscreen().catch(() => {});
+        }
+      } catch (e) { /* headless */ }
+    }
+    this.audio.ui();
+  }
+
+  particleMul() {
+    return this.settings.quality === 'low' ? 0.4 : this.settings.quality === 'medium' ? 0.75 : 1;
+  }
+
+  grainOn() {
+    return this.settings.grain && this.settings.quality !== 'low';
+  }
+
+  fogMul() {
+    return this.settings.quality === 'low' ? 0.55 : 1;
+  }
+
   updatePlay(dt) {
-    // resting sequence (shrine)
+    // seated at a shrine: the Penitent actually sits and mends, in-world
     if (this.resting) {
       const r = this.resting;
+      const p = this.player;
       r.t += dt;
-      if (r.t < 0.45) {
-        this.fade = Math.min(1, this.fade + dt * 2.4);
-      } else {
-        if (!r.done) {
-          r.done = true;
-          this.player.x = r.altar.x;
-          this.player.y = r.altar.y;
-          this.player.vx = 0; this.player.vy = 0;
-          this.player.hp = this.player.maxhp;
-          this.player.st = this.player.maxst;
-          this.respawnPoint = { x: r.altar.x, y: r.altar.y };
-          this.hud.toast('Fate mends its thread.');
-        }
-        this.fade = Math.max(0, this.fade - dt * 2.0);
-        if (r.t > 0.95) this.resting = null;
+      const k = clamp(r.t / 1.1, 0, 1);
+      const e = k * k * (3 - 2 * k);
+      p.hp = Math.round(r.hp0 + (p.maxhp - r.hp0) * e);
+      p.st = Math.round(r.st0 + (p.maxst - r.st0) * e);
+      p.arrows = Math.round(r.ar0 + (K.ARROW_MAX - r.ar0) * e);
+      if (Math.random() < 0.35) {
+        this.particles.add({
+          x: p.x + (Math.random() - 0.5) * 16, y: p.y - 2,
+          vx: (Math.random() - 0.5) * 4, vy: -14 - Math.random() * 10,
+          life: 1.1, size: 1, color: '#ffc46b', alpha: 0.85, kind: 'circ', glow: true,
+        });
+      }
+      if (k >= 1 && !r.healed) {
+        r.healed = true;
+        this.hud.toast('Fate mends its thread.');
       }
       this.particles.update(dt);
       this.camera.update(dt);
+      const stand = r.t > 0.3 && (this.input.axis() !== 0 || this.input.pressed('jump') ||
+        this.input.pressed('attack') || this.input.pressed('roll'));
+      if (stand) this.endRest();
       return;
     }
 
@@ -204,9 +364,9 @@ export class Game {
       this.onPlayerDeath();
     }
 
-    for (const b of this.bolts) b.update(dt, this);
-    this.bolts = this.bolts.filter(b => !b.dead);
-    if (this.bolts.length > 24) this.bolts.shift();
+    for (const a of this.arrows) a.update(dt, this);
+    this.arrows = this.arrows.filter(a => !a.dead);
+    if (this.arrows.length > 24) this.arrows.shift();
 
     for (const e of this.effigies) e.update(dt);
 
@@ -216,22 +376,31 @@ export class Game {
     this.particles.update(dt);
     this.ash.update(dt);
 
-    // sword hits
+    // sword hits (directional: side / air-up / air-down arcs)
     const p = this.player;
     if (p.action === 'attack' && p.didSwing) {
-      const c = K.COMBO[p.combo];
+      const an = p.attackAngles();
       for (const e of this.effigies) {
         if (e.lastSwing === p.swingId) continue;
         const dx = e.x - p.x;
         const dy = (e.y - 14) - p.my;
-        if (Math.hypot(dx, dy) > c.r + 10) continue;
+        if (Math.hypot(dx, dy) > an.r + 10) continue;
         let ang = Math.atan2(dy, dx);
         if (p.facing === -1) ang = Math.PI - ang;
-        if (angleInSweep(ang, c.a0, c.a1)) {
+        if (angleInSweep(ang, an.a0, an.a1)) {
           e.lastSwing = p.swingId;
           e.hit(p.facing);
           this.onEffigyHit(e, 'sword', p.facing);
         }
+      }
+      for (const it of this.level.decor) {
+        if (!it.breakable || it.broken) continue;
+        const dx = it.px - p.x;
+        const dy = (it.py - 8) - p.my;
+        if (Math.hypot(dx, dy) > an.r + 12) continue;
+        let ang = Math.atan2(dy, dx);
+        if (p.facing === -1) ang = Math.PI - ang;
+        if (angleInSweep(ang, an.a0, an.a1)) this.breakDecor(it);
       }
     }
 
@@ -264,9 +433,10 @@ export class Game {
 
     // ambient spawns
     const camL = this.camera.left, camT = this.camera.top;
+    const pm = this.particleMul();
     this.ashT -= dt;
     if (this.ashT <= 0) {
-      this.ashT = 0.09;
+      this.ashT = 0.09 / pm;
       this.ash.add({
         x: camL + Math.random() * VIEW_W, y: camT - 4,
         vx: -6 - Math.random() * 8, vy: 7 + Math.random() * 9,
@@ -275,7 +445,7 @@ export class Game {
     }
     this.moteT -= dt;
     if (this.moteT <= 0) {
-      this.moteT = 0.22;
+      this.moteT = 0.22 / pm;
       this.particles.add({
         x: camL + Math.random() * VIEW_W, y: camT + Math.random() * VIEW_H,
         vx: (Math.random() - 0.5) * 6, vy: -2 - Math.random() * 4,
@@ -284,7 +454,7 @@ export class Game {
     }
     this.emberT -= dt;
     if (this.emberT <= 0) {
-      this.emberT = 0.4;
+      this.emberT = 0.4 / pm;
       const emitters = this.level.lights.filter(l => l.emit > 0);
       if (emitters.length) {
         const l = emitters[(Math.random() * emitters.length) | 0];
@@ -295,6 +465,24 @@ export class Game {
           color: '#ffb36b', alpha: 0.9, kind: 'circ', glow: true,
         });
       }
+    }
+    // crows crossing the moonlit sky
+    this.crowT -= dt;
+    if (this.crowT <= 0) {
+      this.crowT = 9 + Math.random() * 12;
+      const dir = Math.random() < 0.5 ? 1 : -1;
+      this.crows.push({
+        x: camL + (dir > 0 ? -30 : VIEW_W + 30),
+        y: camT + 26 + Math.random() * 70,
+        vx: dir * (34 + Math.random() * 18),
+        seed: Math.random() * 100,
+      });
+    }
+    for (let i = this.crows.length - 1; i >= 0; i--) {
+      const c = this.crows[i];
+      c.x += c.vx * dt;
+      c.y += Math.sin(this.time * 1.7 + c.seed) * 6 * dt;
+      if (c.x < camL - 60 || c.x > camL + VIEW_W + 60) this.crows.splice(i, 1);
     }
   }
 
@@ -309,6 +497,7 @@ export class Game {
     x.fillRect(0, 0, VIEW_W, VIEW_H);
 
     this.parallax.draw(x, camL, camT, this.time);
+    for (const c of this.crows) this.drawCrow(x, c);
 
     x.save();
     x.translate(-Math.round(camL), -Math.round(camT));
@@ -321,7 +510,7 @@ export class Game {
     this.level.drawFront(x, this.time);
 
     for (const e of this.effigies) e.draw(x);
-    for (const b of this.bolts) b.draw(x);
+    for (const a of this.arrows) a.draw(x);
 
     this.player.draw(x, this.time);
 
@@ -346,6 +535,7 @@ export class Game {
       x.restore();
     }
 
+    if (this.settings.quality !== 'low') this.level.drawForeground(x, this.time);
     this.particles.draw(x, camL, camT);
     this.ash.draw(x, camL, camT);
     this.level.drawFlames(x, this.time, drawFlame);
@@ -358,7 +548,7 @@ export class Game {
 
     x.drawImage(this.vignette, 0, 0);
     const gf = this.grain[(this.time * 24 | 0) % this.grain.length];
-    if (gf) x.drawImage(gf, 0, 0);
+    if (gf && this.grainOn()) x.drawImage(gf, 0, 0);
 
     if (this.fade > 0.002) {
       x.fillStyle = `rgba(0,0,0,${clamp(this.fade, 0, 1)})`;
@@ -396,6 +586,19 @@ export class Game {
     L.applyTints(this.ctx);
   }
 
+  drawCrow(x, c) {
+    const sx = c.x - this.camera.left;
+    const sy = c.y - this.camera.top;
+    const flap = Math.sin(this.time * 9 + c.seed) * 3;
+    x.strokeStyle = 'rgba(5,7,13,0.9)';
+    x.lineWidth = 1.5;
+    x.beginPath();
+    x.moveTo(sx - 7, sy - flap);
+    x.quadraticCurveTo(sx - 3, sy + 1, sx, sy);
+    x.quadraticCurveTo(sx + 3, sy + 1, sx + 7, sy - flap);
+    x.stroke();
+  }
+
   drawFog(x, camL, camT) {
     x.save();
     for (const f of this.fog) {
@@ -406,7 +609,7 @@ export class Game {
       x.translate(sx, sy);
       x.scale(1, 0.32);
       const g = x.createRadialGradient(0, 0, 0, 0, 0, f.r);
-      g.addColorStop(0, `rgba(147,160,189,${f.a})`);
+      g.addColorStop(0, `rgba(147,160,189,${f.a * this.fogMul()})`);
       g.addColorStop(1, 'rgba(147,160,189,0)');
       x.fillStyle = g;
       x.beginPath(); x.arc(0, 0, f.r, 0, TAU); x.fill();

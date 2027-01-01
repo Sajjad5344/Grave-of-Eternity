@@ -110,8 +110,8 @@ function platformTile(rng) {
 
 export function buildTiles(rng) {
   const stone = [], stoneTop = [], wall = [];
-  for (let i = 0; i < 4; i++) stone.push(stoneTile(rng));
-  for (let i = 0; i < 3; i++) stoneTop.push(stoneTile(rng, { top: true }));
+  for (let i = 0; i < 6; i++) stone.push(stoneTile(rng));
+  for (let i = 0; i < 4; i++) stoneTop.push(stoneTile(rng, { top: true }));
   for (let i = 0; i < 2; i++) stoneTop.push(stoneTile(rng, { top: true, moss: true }));
   for (let i = 0; i < 3; i++) wall.push(wallTile(rng));
   return { stone, stoneTop, wall, platform: platformTile(rng) };
@@ -535,6 +535,31 @@ function rubble(rng) {
   return s;
 }
 
+function vine(rng) {
+  const w = 26, h = 40;
+  const s = makeCanvas(w, h);
+  const x = getCtx(s);
+  for (let v = 0; v < 4; v++) {
+    let px = 3 + v * 6 + rng.int(0, 3);
+    let py = 0;
+    const len = rng.int(18, h);
+    let path = '';
+    x.strokeStyle = v % 2 ? C.moss : '#22382c';
+    x.lineWidth = 1.4;
+    x.beginPath();
+    x.moveTo(px, py);
+    while (py < len) {
+      px += rng.int(-2, 2);
+      py += rng.int(4, 8);
+      x.lineTo(px, Math.min(py, len));
+      x.fillStyle = C.mossLight;
+      x.fillRect(px + (rng.chance(0.5) ? -2 : 1), Math.min(py, len), 2, 2);
+    }
+    x.stroke();
+  }
+  return s;
+}
+
 export function buildDecor(rng) {
   return {
     candle: candleCluster(rng),
@@ -551,6 +576,7 @@ export function buildDecor(rng) {
     door: door(rng),
     effigy: effigy(),
     rubble: [rubble(rng), rubble(rng)],
+    vine: vine(rng),
   };
 }
 

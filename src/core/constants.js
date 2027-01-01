@@ -30,10 +30,12 @@ export const ROLL_COOLDOWN = 0.12;
 
 // Sword combo
 export const ATTACK_COST = 13;
+// Side swings are HORIZONTAL slashes: the blade sweeps across the front
+// in a shallow cone around "forward" (±~30-40°), never chopping top-down.
 export const COMBO = [
-  { windup: 0.10, active: 0.11, recover: 0.16, lunge: 55, a0: -1.15, a1: 1.05, r: 17, shake: 0.12 },
-  { windup: 0.08, active: 0.11, recover: 0.17, lunge: 65, a0: 1.00, a1: -1.85, r: 17, shake: 0.14 },
-  { windup: 0.14, active: 0.12, recover: 0.24, lunge: 90, a0: -1.55, a1: 1.25, r: 19, shake: 0.26 },
+  { windup: 0.10, active: 0.11, recover: 0.16, lunge: 55, a0: -0.50, a1: 0.50, r: 17, shake: 0.12 },
+  { windup: 0.08, active: 0.11, recover: 0.17, lunge: 65, a0: 0.55, a1: -0.55, r: 17, shake: 0.14 },
+  { windup: 0.14, active: 0.12, recover: 0.24, lunge: 90, a0: -0.70, a1: 0.70, r: 19, shake: 0.26 },
 ];
 
 // Special moves (heavier stamina than a light swing):

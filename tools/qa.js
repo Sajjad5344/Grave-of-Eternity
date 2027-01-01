@@ -307,6 +307,10 @@ check('game starts in play state', game.state === 'play');
   tap('KeyJ');
   check('grounded + S + attack stays a side swing (not into the dirt)', p.atkDir === 'side',
     `atkDir=${p.atkDir}`);
+  const sAng = p.attackAngles();
+  check('side swings sweep horizontally (shallow cone around forward)',
+    Math.abs(sAng.a0) <= 0.8 && Math.abs(sAng.a1) <= 0.8,
+    `a0=${sAng.a0.toFixed(2)} a1=${sAng.a1.toFixed(2)}`);
   setKey('KeyS', false);
   step(60);
 

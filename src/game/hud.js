@@ -3,7 +3,11 @@
 // All text is drawn large with a dark outline so it stays readable when the
 // 480×270 buffer is scaled up.
 
-import { VIEW_W, VIEW_H, ARROW_MAX } from '../core/constants.js';
+import { ARROW_MAX } from '../core/constants.js';
+// HUD is authored in a fixed 480x270 logical space (the Game scales it to
+// the render resolution), independent of the internal pixel count.
+const VIEW_W = 480;
+const VIEW_H = 270;
 import { clamp, rr, withAlpha } from '../core/gfx.js';
 import { C } from '../core/theme.js';
 import { BINDABLE_ACTIONS, ACTION_LABELS, primaryBinding, formatBinding } from '../core/input.js';

@@ -104,9 +104,14 @@ check('game starts in play state', game.state === 'play');
   teleport(altar.x, altar.y);
   p.hp = 35; p.st = 10; p.arrows = 3;
   tap('KeyE');
-  check('resting actually sits (no fade to black)', p.sitting === true && game.fade === 0,
-    `sitting=${p.sitting} fade=${game.fade.toFixed(2)}`);
-  step(90);
+  check('resting walks to the bench (no teleport)',
+    game.resting && game.resting.phase === 'walk' && p.sitting === false && Math.abs(p.x - (altar.x - 22)) > 2,
+    `phase=${game.resting && game.resting.phase} x=${p.x.toFixed(0)} seat=${altar.x - 22}`);
+  step(45);
+  check('arrives and sits at the shrine (no fade to black)',
+    p.sitting === true && game.fade === 0 && game.prompt === null,
+    `sitting=${p.sitting} fade=${game.fade.toFixed(2)} prompt=${game.prompt}`);
+  step(120);
   check('sitting restores hp/stamina/arrows and sets respawn',
     p.hp === p.maxhp && p.st === p.maxst && p.arrows === 40 && game.respawnPoint.x === altar.x,
     `hp=${p.hp} arrows=${p.arrows} respawn.x=${game.respawnPoint.x}`);
@@ -124,6 +129,27 @@ check('game starts in play state', game.state === 'play');
   check('roll triggers and spends stamina', p.action === 'roll' && p.st < stBefore,
     `action=${p.action} st=${p.st.toFixed(0)} iframes=${p.ifr.toFixed(2)}`);
   step(40);
+
+  // the tumble must never sink the feet below the ground surface
+  teleport(lvl.spawnPx.x + 60, lvl.spawnPx.y);
+  const groundY = p.y;
+  let maxSink = 0;
+  setKey('KeyC', true);
+  for (let i = 0; i < 30; i++) { step(1); maxSink = Math.max(maxSink, p.y - groundY); }
+  setKey('KeyC', false);
+  check('roll never sinks below the ground', maxSink <= 0.6, `maxSink=${maxSink.toFixed(2)}px`);
+  step(30);
+
+  // air roll/dash: one per jump
+  teleport(lvl.spawnPx.x + 40, lvl.spawnPx.y);
+  setKey('Space', true); step(9); setKey('Space', false);
+  step(5);
+  tap('KeyC');
+  check('roll works in the air (air dash)', p.action === 'roll' && Math.abs(p.vx) > 80,
+    `action=${p.action} vx=${p.vx.toFixed(0)} airDashUsed=${p.airDashUsed}`);
+  step(70);
+  check('air dash recharges on landing', p.airDashUsed === false && p.onGround,
+    `airDashUsed=${p.airDashUsed} onGround=${p.onGround}`);
 }
 
 // ------------------------------------------------- E: sword hits the effigy
@@ -132,9 +158,18 @@ check('game starts in play state', game.state === 'play');
   teleport(e.x - 22, e.y);
   p.facing = 1;
   const swingBefore = p.swingId;
+  const xBeforeSwing = p.x;
+  tap('KeyJ');
+  step(25);
+  check('sword swing does not drag the player forward', Math.abs(p.x - xBeforeSwing) < 4,
+    `moved=${(p.x - xBeforeSwing).toFixed(1)}px`);
+  // (the tap above already swung; teleport back and swing at the effigy)
+  teleport(e.x - 22, e.y);
+  p.facing = 1;
+  const swingBefore2 = p.swingId;
   tap('KeyJ');
   step(20);
-  check('sword swing registers a hit on the effigy', p.swingId > swingBefore && e.lastSwing === p.swingId,
+  check('sword swing registers a hit on the effigy', p.swingId > swingBefore2 && e.lastSwing === p.swingId,
     `swing=${p.swingId} effigy.lastSwing=${e.lastSwing}`);
 }
 
@@ -143,8 +178,8 @@ check('game starts in play state', game.state === 'play');
   const e = game.effigies[0];
   teleport(e.x - 80, e.y);
   const cam = game.camera;
-  game.input.mouse.x = e.x - cam.left;
-  game.input.mouse.y = (e.y - 16) - cam.top;
+  game.input.mouse.x = (e.x - cam.left) * cam.zoom;
+  game.input.mouse.y = ((e.y - 16) - cam.top) * cam.zoom;
   const arrowsBefore = p.arrows;
   setKey('KeyK', true);
   step(54); // ~0.9s draw -> full charge (BOW_DRAW_TIME = 0.8s)
@@ -173,8 +208,8 @@ check('game starts in play state', game.state === 'play');
     const e0x = e0.x;
     e0.x = -9999; // keep the training effigy out of the flight path
     const cam2 = game.camera;
-    game.input.mouse.x = (p.x + 220) - cam2.left;
-    game.input.mouse.y = (p.my - 47) - cam2.top; // aim ~12 degrees up
+    game.input.mouse.x = ((p.x + 220) - cam2.left) * cam2.zoom;
+    game.input.mouse.y = ((p.my - 47) - cam2.top) * cam2.zoom; // aim ~12 degrees up
     setKey('KeyK', true); step(frames); setKey('KeyK', false); step(1);
     const a = game.arrows[game.arrows.length - 1];
     if (!a) { e0.x = e0x; return { travel: 0, speed: 0 }; }

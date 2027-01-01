@@ -1,7 +1,10 @@
 // Global tuning constants for Grave of Eternity.
 
-export const VIEW_W = 480;
-export const VIEW_H = 270;
+// Internal render resolution (16:9). The world is drawn through a zoomed
+// camera (see Camera.zoom), so the Penitent reads bigger while the higher
+// pixel count keeps edges and details cleaner than the old 480x270 buffer.
+export const VIEW_W = 640;
+export const VIEW_H = 360;
 export const TILE = 16;
 
 // Physics (units: world pixels, seconds)

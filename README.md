@@ -6,8 +6,8 @@ longbow. **Phase 1 (this build): the world and the character's movement.**
 Enemies and story come in later phases.
 
 Everything is procedural: all pixel art, lighting and sound are generated in
-code (no external assets), rendered on a 480×270 canvas scaled up with
-nearest-neighbour filtering.
+code (no external assets), rendered on a 640×360 buffer through a zoomed
+camera (1.7×) so the Penitent reads larger with finer detail.
 
 ## Run
 
@@ -26,7 +26,7 @@ most browsers, so prefer the command above).
 | Move            | A / D or ← / →      |
 | Jump            | Space               |
 | Drop through platform | S + Space       |
-| Roll (i-frames) | C                   |
+| Roll / air dash (i-frames; one air dash per jump) | C                   |
 | Sprint          | Shift               |
 | Sword attack    | J or left mouse     |
 | Air slash down / up | hold S / W in air + attack |
@@ -41,8 +41,7 @@ most browsers, so prefer the command above).
 
 Arrows are finite (40) — sitting at a shrine refills them. Sword swings and
 arrows smash candle clusters (their light goes out). The bow's power follows
-your draw: tap for a weak lob, hold for a full-speed shot — a dotted
-trajectory preview shows exactly how far the arrow will fly while drawing.**
+your draw: tap for a weak lob, hold for a full-speed shot.**
 
 ## The world
 
@@ -53,7 +52,8 @@ carved into a hill (second shrine inside) → the sealed gate.
 
 Soulslike systems already in place: stamina for attacks/rolls/shots, roll
 i-frames and a 3-hit sword combo with input buffering, coyote time + jump
-buffering, one-way platforms, sitting at a shrine (the Penitent really sits —
+buffering, one-way platforms, sword swings stay planted (no forward step on a hit),
+sitting at a shrine (the Penitent walks to the bench and really sits —
 HP/stamina/arrows refill while seated, and your respawn point moves) and
 death sends you back to the last shrine. Airborne sword attacks go up with
 W held and down with S held — the blade, arc effect and hit sector all sweep

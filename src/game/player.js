@@ -30,6 +30,7 @@ export class Player {
     this.dropT = 0;
     this.action = null;           // null | 'roll' | 'attack'
     this.rollT = 0; this.rollDir = 1; this.rollCd = 0;
+    this.airDashUsed = false;     // one air roll/dash until landing
     this.attackT = 0; this.combo = 0; this.queued = false; this.didSwing = false;
     this.bowCd = 0; this.bowPose = 0;
     this.arrows = K.ARROW_MAX;
@@ -76,7 +77,10 @@ export class Player {
       this.rollT -= dt;
       const k = Math.max(0, this.rollT / K.ROLL_TIME);
       this.vx = this.rollDir * K.ROLL_SPEED * (0.5 + 0.5 * k);
-      this.vy = Math.min(this.vy + K.GRAV * dt, K.MAX_FALL);
+      // Air rolls hang briefly (reduced gravity) so the dash feels like a
+      // dodge through the air instead of a faster fall.
+      const gravK = this.onGround || this.coyote > 0 ? 1 : 0.32;
+      this.vy = Math.min(this.vy + K.GRAV * gravK * dt, K.MAX_FALL);
       if (Math.random() < 0.5) {
         g.particles.add({
           x: this.x - this.rollDir * 4, y: this.y - 2,
@@ -88,11 +92,10 @@ export class Player {
     } else if (this.action === 'attack') {
       this.attackT += dt;
       const c = K.COMBO[this.combo];
-      if (this.attackT < c.windup + c.active) {
-        this.vx = this.facing * c.lunge * (1 - this.attackT / (c.windup + c.active));
-      } else {
-        this.vx = damp(this.vx, 0, 14, dt);
-      }
+      // No forward step on a swing: the Penitent stays planted (any prior
+      // momentum is damped out) so hits never drag the player forward.
+      this.vx = damp(this.vx, 0, 16, dt);
+      if (Math.abs(this.vx) < 1) this.vx = 0;
       this.vy = Math.min(this.vy + K.GRAV * dt, K.MAX_FALL);
 
       if (!this.didSwing && this.attackT >= c.windup) {
@@ -153,12 +156,17 @@ export class Player {
       }
     }
 
-    if (input.pressed('roll') && !this.action && this.onGround && this.rollCd <= 0 && this.st >= K.ROLL_COST) {
+    const canRoll = this.onGround || this.coyote > 0 || !this.airDashUsed;
+    if (input.pressed('roll') && !this.action && canRoll && this.rollCd <= 0 && this.st >= K.ROLL_COST) {
       this.drawing = false;
       this.action = 'roll';
       this.rollT = K.ROLL_TIME;
       this.rollDir = ax !== 0 ? ax : this.facing;
       this.facing = this.rollDir;
+      if (!this.onGround && this.coyote <= 0) {
+        this.airDashUsed = true;      // one air dash per jump
+        this.vy *= 0.25;               // flatten the arc for the dash
+      }
       this.st -= K.ROLL_COST;
       this.stDelay = K.ST_REGEN_DELAY;
       this.ifr = Math.max(this.ifr, K.ROLL_IFRAMES);
@@ -223,7 +231,7 @@ export class Player {
         this.landDip = 0.12;
       }
     }
-    if (this.onGround) this.coyote = K.COYOTE_TIME;
+    if (this.onGround) { this.coyote = K.COYOTE_TIME; this.airDashUsed = false; }
 
     // ---------------- stamina
     if (this.stDelay <= 0 && this.action !== 'attack' && this.action !== 'roll') {
@@ -315,32 +323,37 @@ export class Player {
     g.camera.shake(0.04 + c * 0.05);
   }
 
-  // Dotted aim preview while drawing: simulates the exact arrow flight, so
-  // the dots reach precisely as far as the current draw would shoot.
-  drawAimTrajectory(x) {
-    if (!this.drawing) return;
-    const lvl = this.g.level;
-    const speed = this.arrowSpeed(this.drawCharge);
-    let { x: px, y: py } = this.bowOrigin();
-    let vx = Math.cos(this.aimAng) * speed;
-    let vy = Math.sin(this.aimAng) * speed;
-    const dt = 1 / 240;
-    const full = this.drawCharge > 0.98;
-    for (let i = 0; i < 300; i++) {
-      vy += K.ARROW_GRAV * dt;
-      px += vx * dt;
-      py += vy * dt;
-      if (lvl.solidAtPx(px, py)) break;
-      if (py > lvl.H * 16 + 8 || px < -8 || px > lvl.W * 16 + 8) break;
-      if (i % 7 !== 0) continue;
-      const k = i / 300;
-      x.globalAlpha = (full ? 0.95 : 0.75) * (1 - k * 0.7);
-      x.fillStyle = full ? '#ffd98a' : '#cfd8e8';
-      x.beginPath();
-      x.arc(px, py, full ? 1.5 : 1.15, 0, TAU);
-      x.fill();
+  // Walks (real physics + walk animation) toward a shrine seat point.
+  // Returns true once arrived on the ground at the target. Used instead of
+  // teleporting the Penitent onto the bench when resting is chosen.
+  walkToSeat(dt, tx, ty) {
+    const g = this.g;
+    const dx = tx - this.x;
+    const speed = 68;
+    this.vx = clamp(dx * 5, -speed, speed);
+    if (Math.abs(dx) < 1.2) this.vx = 0;
+    if (dx < -0.5) this.facing = -1;
+    else if (dx > 0.5) this.facing = 1;
+    this.vy = Math.min(this.vy + K.GRAV * dt, K.MAX_FALL);
+    this.moveAndCollide(dt);
+    this.coyote = this.onGround ? K.COYOTE_TIME : Math.max(0, this.coyote - dt);
+    if (this.onGround && Math.abs(this.vx) > 5) {
+      this.walkCycle += Math.abs(this.vx) * dt * 0.085;
+      this.animState = 'walk';
+      this.stepT -= dt;
+      if (this.stepT <= 0) {
+        this.stepT = 0.26;
+        g.audio.step();
+        g.particles.add({
+          x: this.x - this.facing * 3, y: this.y - 1,
+          vx: -this.facing * 6, vy: -6, g: 40, drag: 2,
+          life: 0.4, size: 1.2, color: '#2c3350', alpha: 0.5,
+        });
+      }
+    } else {
+      this.animState = this.onGround ? 'idle' : (this.vy < 0 ? 'jump' : 'fall');
     }
-    x.globalAlpha = 1;
+    return this.onGround && Math.abs(tx - this.x) <= 1.6 && Math.abs(ty - this.y) <= 2;
   }
 
   damage(n, dir) {
@@ -457,8 +470,6 @@ export class Player {
     x.ellipse(p.x, p.y + 1.5, 8, 2.2, 0, 0, TAU);
     x.fill();
 
-    this.drawAimTrajectory(x);
-
     x.save();
     x.translate(Math.round(p.x), Math.round(p.y));
 
@@ -533,6 +544,13 @@ export class Player {
     x.lineTo(-3, -10);
     x.closePath();
     x.fill();
+    // woven trim dots down the cape edge
+    x.fillStyle = flash ? '#fff' : C.goldDim;
+    x.globalAlpha = 0.8;
+    for (let i = 0; i < 4; i++) {
+      x.fillRect(-4.2 - i * 0.7, -16 + i * 3.4, 1, 1);
+    }
+    x.globalAlpha = 1;
 
     // ---- robe
     x.fillStyle = robeMain;
@@ -570,12 +588,40 @@ export class Player {
     x.fillRect(-2.5, -16, 1, 11);
     x.fillRect(1.5, -15, 1, 9);
     x.globalAlpha = 1;
+    // moonlit thread highlights on the folds
+    x.fillStyle = robeLite;
+    x.globalAlpha = 0.5;
+    x.fillRect(-3.4, -15, 0.7, 7);
+    x.fillRect(0.8, -14, 0.7, 6);
+    x.globalAlpha = 1;
+    // frayed hem points
+    x.fillStyle = robeMain;
+    for (const hx of [-4.5, -1.5, 1.5, 4.5]) {
+      x.beginPath();
+      x.moveTo(hx, -1.2);
+      x.lineTo(hx + 0.9, -1.2);
+      x.lineTo(hx + 0.45, 0.6);
+      x.closePath();
+      x.fill();
+    }
 
     // ---- belt + buckle
     x.fillStyle = '#3a2c1e';
     x.fillRect(-4.5, -11 + bob * 0.5, 9, 1.6);
     x.fillStyle = C.gold;
     x.fillRect(1.5, -11 + bob * 0.5, 2, 1.6);
+    // belt pouch on the hip
+    x.fillStyle = '#4a3421';
+    x.fillRect(-5.2, -10.6 + bob * 0.5, 3, 3.4);
+    x.fillStyle = C.goldDim;
+    x.fillRect(-5.2, -10.6 + bob * 0.5, 3, 0.8);
+    // diagonal chest strap
+    x.strokeStyle = '#3a2c1e';
+    x.lineWidth = 1.4;
+    x.beginPath();
+    x.moveTo(-3, -19.5 + bob);
+    x.lineTo(3, -13.5 + bob * 0.6);
+    x.stroke();
 
     // ---- chest
     x.fillStyle = robeLite;
@@ -618,6 +664,11 @@ export class Player {
     x.fillStyle = flash ? '#fff' : C.stoneEdge;
     x.globalAlpha = 0.7;
     x.fillRect(-4, -22 + headBob, 8, 0.8);
+    x.globalAlpha = 1;
+    // gold stitching along the hood rim
+    x.fillStyle = flash ? '#fff' : C.gold;
+    x.globalAlpha = 0.9;
+    for (const sx of [-3, -1, 1, 3]) x.fillRect(sx, -22.8 + headBob, 1, 1);
     x.globalAlpha = 1;
     // void face
     x.fillStyle = '#04050a';
@@ -680,6 +731,11 @@ export class Player {
     x.fillRect(0, -1, 15, 0.7);
     x.fillStyle = flash ? '#eee' : C.steel0;
     x.fillRect(0, 0.6, 15, 0.5);
+    // fuller groove + a small red gem set in the guard
+    x.fillStyle = flash ? '#ddd' : '#6d7f92';
+    x.fillRect(1.5, -0.25, 12, 0.5);
+    x.fillStyle = C.bloodBright;
+    x.fillRect(-0.6, -0.6, 1.2, 1.2);
     // guard + grip
     x.fillStyle = C.gold;
     x.fillRect(-1.2, -2.6, 1.8, 5.2);
@@ -866,22 +922,31 @@ export class Player {
     const pr = 1 - this.rollT / K.ROLL_TIME;
     x.save();
     x.scale(this.facing, 1);
+    // Tumble around the body's centre (11px above the feet), never around
+    // the feet themselves — rotating about the feet swung the ball under
+    // the floor mid-roll.
+    x.translate(0, -11);
     x.rotate(pr * TAU);
     x.fillStyle = C.robe2;
     x.beginPath();
-    x.arc(0, -7, 7, 0, TAU);
+    x.arc(0, 0, 7.5, 0, TAU);
     x.fill();
+    x.fillStyle = C.robe1;
+    x.beginPath();
+    x.arc(-2, 2, 4.5, 0, TAU);
+    x.fill();
+    // hood point sticking out of the ball
     x.fillStyle = C.robe2;
     x.beginPath();
-    x.moveTo(-2, -12);
-    x.lineTo(3, -12);
-    x.lineTo(0.5, -18);
+    x.moveTo(-2, -5);
+    x.lineTo(3, -5);
+    x.lineTo(0.5, -11);
     x.closePath();
     x.fill();
     x.strokeStyle = C.robeTrim;
     x.lineWidth = 1;
     x.beginPath();
-    x.arc(0, -7, 4.5, 0.4, 2.6);
+    x.arc(0, 0, 4.5, 0.4, 2.6);
     x.stroke();
     x.restore();
   }

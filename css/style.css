@@ -16,8 +16,8 @@ html, body {
 }
 
 #view {
-  image-rendering: pixelated;
-  image-rendering: crisp-edges;
+  /* smooth upscale of the 640x360 buffer (less harsh pixelation) */
+  image-rendering: auto;
   cursor: crosshair;
   background: #04050a;
 }

@@ -3,9 +3,10 @@
 import { clamp, damp } from './gfx.js';
 
 export class Camera {
-  constructor(vw, vh) {
+  constructor(vw, vh, zoom = 1.7) {
     this.vw = vw;
     this.vh = vh;
+    this.zoom = zoom; // world pixels are scaled by this when drawn
     this.x = vw / 2;
     this.y = vh / 2;
     this.lookX = 0;
@@ -32,11 +33,14 @@ export class Camera {
     this.clamp();
   }
 
+  get viewW() { return this.vw / this.zoom; } // visible world width
+  get viewH() { return this.vh / this.zoom; } // visible world height
+
   clamp() {
-    const hw = this.vw / 2, hh = this.vh / 2;
-    if (this.maxX - this.minX > this.vw) this.x = clamp(this.x, this.minX + hw, this.maxX - hw);
+    const hw = this.viewW / 2, hh = this.viewH / 2;
+    if (this.maxX - this.minX > this.viewW) this.x = clamp(this.x, this.minX + hw, this.maxX - hw);
     else this.x = (this.minX + this.maxX) / 2;
-    if (this.maxY - this.minY > this.vh) this.y = clamp(this.y, this.minY + hh, this.maxY - hh);
+    if (this.maxY - this.minY > this.viewH) this.y = clamp(this.y, this.minY + hh, this.maxY - hh);
     else this.y = (this.minY + this.maxY) / 2;
   }
 
@@ -50,6 +54,6 @@ export class Camera {
     this.oy = (Math.random() * 2 - 1) * s;
   }
 
-  get left() { return this.x - this.vw / 2 + this.ox; }
-  get top() { return this.y - this.vh / 2 + this.oy; }
+  get left() { return this.x - this.viewW / 2 + this.ox; }
+  get top() { return this.y - this.viewH / 2 + this.oy; }
 }

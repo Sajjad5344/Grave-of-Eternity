@@ -22,6 +22,9 @@ export class Game {
   constructor(view) {
     this.view = view;
     this.ctx = getCtx(view);
+    // The zoomed world pass scales the pre-rendered level: smoothing keeps
+    // texels from turning into harsh blocks at the larger render size.
+    this.ctx.imageSmoothingEnabled = true;
     this.input = new Input();
     this.input.attach(view);
 
@@ -87,9 +90,10 @@ export class Game {
   // ------------------------------------------------------------- utils ---
 
   mouseWorld() {
+    const z = this.camera.zoom;
     return {
-      x: this.input.mouse.x + this.camera.left,
-      y: this.input.mouse.y + this.camera.top,
+      x: this.camera.left + this.input.mouse.x / z,
+      y: this.camera.top + this.input.mouse.y / z,
     };
   }
 
@@ -158,19 +162,19 @@ export class Game {
 
   startRest(altar) {
     const p = this.player;
+    // No teleporting onto the bench: the Penitent first walks to the seat
+    // point in front of the shrine, then sits down and mends.
     this.resting = {
-      t: 0, altar, healed: false,
+      phase: 'walk', t: 0, altar, healed: false,
+      targetX: altar.x - 22, targetY: altar.y,
       hp0: p.hp, st0: p.st, ar0: p.arrows,
     };
-    p.x = altar.x - 22;
-    p.y = altar.y;
     p.vx = 0; p.vy = 0;
-    p.facing = 1;
-    p.sitting = true;
+    p.sitting = false;
     p.drawing = false;
     p.action = null;
-    this.respawnPoint = { x: altar.x, y: altar.y };
-    this.audio.rest();
+    this.prompt = null;
+    this.audio.ui();
   }
 
   endRest() {
@@ -196,9 +200,10 @@ export class Game {
     switch (this.state) {
       case 'title': {
         // slow pan across the level behind the title
-        const span = this.level.W * 16 - VIEW_W;
-        this.camera.x = VIEW_W / 2 + (Math.sin(this.time * 0.045) * 0.5 + 0.5) * span;
-        this.camera.y = 300;
+        const visW = VIEW_W / this.camera.zoom;
+        const span = this.level.W * 16 - visW;
+        this.camera.x = visW / 2 + (Math.sin(this.time * 0.045) * 0.5 + 0.5) * span;
+        this.camera.y = 335;
         this.fade = Math.max(0, this.fade - dt * 1.1);
         if (this.input.pressed('settings')) {
           this.openSettings('title');
@@ -286,7 +291,7 @@ export class Game {
     if (inp.pressed('up')) { this.menuSel = (this.menuSel + rows.length - 1) % rows.length; this.audio.ui(); }
     if (inp.pressed('down')) { this.menuSel = (this.menuSel + 1) % rows.length; this.audio.ui(); }
     if (inp.mousePressed('left')) {
-      const r = this.hud.rowAt(this.hud.menuRects(rows), inp.mouse.x, inp.mouse.y);
+      const r = this.hud.rowAt(this.hud.menuRects(rows), inp.mouse.x * 480 / VIEW_W, inp.mouse.y * 270 / VIEW_H);
       if (r >= 0) { this.menuSel = r; onPick(rows[r].id); return; }
     }
     if (inp.pressed('confirm') || inp.pressed('interact')) onPick(rows[this.menuSel].id);
@@ -329,7 +334,7 @@ export class Game {
       this.audio.ui();
     }
     if (inp.mousePressed('left')) {
-      const r = this.hud.rowAt(this.hud.menuRects(rows, true), inp.mouse.x, inp.mouse.y);
+      const r = this.hud.rowAt(this.hud.menuRects(rows, true), inp.mouse.x * 480 / VIEW_W, inp.mouse.y * 270 / VIEW_H);
       if (r >= 0) { this.menuSel = r; onPick(rows[r].id); return; }
     }
     if (inp.pressed('confirm') || inp.pressed('interact')) onPick(rows[this.menuSel].id);
@@ -423,6 +428,28 @@ export class Game {
     if (this.resting) {
       const r = this.resting;
       const p = this.player;
+      if (r.phase === 'walk') {
+        // Walk to the bench seat first; sitting (and healing) begins only
+        // once the Penitent actually arrives there.
+        const arrived = p.walkToSeat(dt, r.targetX, r.targetY);
+        r.t += dt;
+        this.particles.update(dt);
+        const look = clamp(p.vx * 0.14, -26, 26);
+        this.camera.follow(p.x, p.y - 8, dt, look);
+        this.camera.update(dt);
+        if (arrived) {
+          r.phase = 'sit';
+          r.t = 0;
+          p.x = r.targetX; p.y = r.targetY;
+          p.vx = 0; p.vy = 0;
+          p.facing = 1;
+          p.sitting = true;
+          p.animState = 'idle';
+          this.respawnPoint = { x: r.altar.x, y: r.altar.y };
+          this.audio.rest();
+        }
+        return;
+      }
       r.t += dt;
       const k = clamp(r.t / 1.1, 0, 1);
       const e = k * k * (3 - 2 * k);
@@ -608,13 +635,17 @@ export class Game {
     this.parallax.draw(x, camL, camT, this.time);
     for (const c of this.crows) this.drawCrow(x, c);
 
+    const Z = this.camera.zoom;
+    const visW = VIEW_W / Z;
+    const visH = VIEW_H / Z;
     x.save();
-    x.translate(-Math.round(camL), -Math.round(camT));
+    x.translate(-Math.round(camL * Z), -Math.round(camT * Z));
+    x.scale(Z, Z);
 
     // static level (only the visible region)
-    const sx = clamp(camL, 0, this.level.W * 16 - VIEW_W);
-    const sy = clamp(camT, 0, this.level.H * 16 - VIEW_H);
-    x.drawImage(this.level.staticCanvas, sx, sy, VIEW_W, VIEW_H, sx, sy, VIEW_W, VIEW_H);
+    const sx = clamp(camL, 0, this.level.W * 16 - visW);
+    const sy = clamp(camT, 0, this.level.H * 16 - visH);
+    x.drawImage(this.level.staticCanvas, sx, sy, visW, visH, sx, sy, visW, visH);
 
     this.level.drawFront(x, this.time);
 
@@ -689,31 +720,37 @@ export class Game {
       x.fillRect(0, 0, VIEW_W, VIEW_H);
     }
 
+    // HUD is authored in a 480x270 logical space and scaled up to the
+    // render resolution, so text/panels keep their tuned sizes.
+    x.save();
+    x.scale(VIEW_W / 480, VIEW_H / 270);
     this.hud.draw(x, this.time);
+    x.restore();
   }
 
   renderLighting(camL, camT) {
+    const Z = this.camera.zoom;
     const L = this.lighting;
     L.begin(this.settings.quality === 'low' ? 0.70 : 0.63, '8,11,20');
 
     for (const z of this.level.darkZones) {
-      L.darkZone(z.x - camL, z.y - camT, z.w, z.h, z.a);
+      L.darkZone((z.x - camL) * Z, (z.y - camT) * Z, z.w * Z, z.h * Z, z.a);
     }
 
     // cold moonlight wash so the outdoors stays readable
-    L.light(VIEW_W / 2, VIEW_H * 0.35, 340, 0.26, '140,165,210', 0.05);
+    L.light(VIEW_W / 2, VIEW_H * 0.35, 340 * Z, 0.26, '140,165,210', 0.05);
 
     // the Penitent carries a faint warm lantern
     const p = this.player;
     const fl = 1 + Math.sin(this.time * 7) * 0.03;
-    L.light(p.x - camL, p.my - camT, 88 * fl, 0.88, '255,190,120', 0.14);
+    L.light((p.x - camL) * Z, (p.my - camT) * Z, 88 * Z * fl, 0.88, '255,190,120', 0.14);
 
     for (const l of this.level.lights) {
-      const sx = l.x - camL;
-      const sy = l.y - camT;
+      const sx = (l.x - camL) * Z;
+      const sy = (l.y - camT) * Z;
       if (sx < -90 || sx > VIEW_W + 90 || sy < -90 || sy > VIEW_H + 90) continue;
       const f = 1 + Math.sin(this.time * 9 + l.seed) * 0.07 + Math.sin(this.time * 23 + l.seed * 2.3) * 0.04;
-      L.light(sx, sy, l.r * f, 1, l.tint, l.a);
+      L.light(sx, sy, l.r * Z * f, 1, l.tint, l.a);
     }
 
     L.blit(this.ctx);
@@ -736,7 +773,7 @@ export class Game {
   // Fine drizzle outdoors (screen-space, deterministic so it needs no
   // per-drop state): slanted streaks that wrap around the view.
   drawRain(x) {
-    const n = this.settings.quality === 'high' ? 66 : 34;
+    const n = this.settings.quality === 'high' ? 92 : 46;
     const wind = 46, fall = 330;
     x.strokeStyle = 'rgba(165,185,220,0.20)';
     x.lineWidth = 1;
@@ -752,19 +789,21 @@ export class Game {
   }
 
   drawFog(x, camL, camT) {
+    const Z = this.camera.zoom;
     x.save();
     for (const f of this.fog) {
-      const sx = f.x - camL + Math.sin(this.time * f.sp + f.seed) * 16;
-      const sy = f.y - camT;
-      if (sx < -f.r || sx > VIEW_W + f.r) continue;
+      const sx = (f.x - camL) * Z + Math.sin(this.time * f.sp + f.seed) * 16 * Z;
+      const sy = (f.y - camT) * Z;
+      const sr = f.r * Z;
+      if (sx < -sr || sx > VIEW_W + sr) continue;
       x.save();
       x.translate(sx, sy);
       x.scale(1, 0.32);
-      const g = x.createRadialGradient(0, 0, 0, 0, 0, f.r);
+      const g = x.createRadialGradient(0, 0, 0, 0, 0, sr);
       g.addColorStop(0, `rgba(147,160,189,${f.a * this.fogMul()})`);
       g.addColorStop(1, 'rgba(147,160,189,0)');
       x.fillStyle = g;
-      x.beginPath(); x.arc(0, 0, f.r, 0, TAU); x.fill();
+      x.beginPath(); x.arc(0, 0, sr, 0, TAU); x.fill();
       x.restore();
     }
     x.restore();

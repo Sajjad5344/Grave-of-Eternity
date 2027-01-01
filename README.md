@@ -2,7 +2,7 @@
 
 A dark 2D soulslike platformer framework inspired by *Blasphemous* — gothic
 moonlit ruins, candle-lit crypts, and a hooded Penitent carrying a sword and a
-crossbow. **Phase 1 (this build): the world and the character's movement.**
+longbow. **Phase 1 (this build): the world and the character's movement.**
 Enemies and story come in later phases.
 
 Everything is procedural: all pixel art, lighting and sound are generated in
@@ -31,6 +31,7 @@ most browsers, so prefer the command above).
 | Sword attack    | J or left mouse     |
 | Air slash down / up | hold S / W in air + attack |
 | Bow (hold to draw, release to loose; aim with mouse) | hold K or right mouse |
+| Rebind any key/button | Settings → Controls |
 | Interact (sit at shrine / gate) | E       |
 | Pause menu      | Esc or P            |
 | Settings        | Tab                 |
@@ -39,7 +40,9 @@ most browsers, so prefer the command above).
 | Rise again after death | R              |
 
 Arrows are finite (40) — sitting at a shrine refills them. Sword swings and
-arrows smash candle clusters (their light goes out).**
+arrows smash candle clusters (their light goes out). The bow's power follows
+your draw: tap for a weak lob, hold for a full-speed shot — a dotted
+trajectory preview shows exactly how far the arrow will fly while drawing.**
 
 ## The world
 
@@ -53,11 +56,15 @@ i-frames and a 3-hit sword combo with input buffering, coyote time + jump
 buffering, one-way platforms, sitting at a shrine (the Penitent really sits —
 HP/stamina/arrows refill while seated, and your respawn point moves) and
 death sends you back to the last shrine. Airborne sword attacks go up with
-W held and down with S held.
+W held and down with S held — the blade, arc effect and hit sector all sweep
+the upper/lower hemisphere, never forward.
 
 Settings (Tab, or from the pause menu): sound, graphics quality
 (Low/Medium/High — High adds film grain, foreground grass & stones, denser
-fog/ash/embers), screen shake, control hints, fullscreen.
+fog/ash/embers, drizzle outdoors), screen shake, control hints, fullscreen,
+and a Controls page where every action can be rebound to any key or mouse
+button (saved automatically; Esc cancels a capture, "Reset keys" restores
+defaults).
 
 Training effigies stand in the world so combat feel can be tested before real
 enemies exist.

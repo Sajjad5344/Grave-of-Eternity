@@ -75,7 +75,7 @@ stepN(30);
 game.input.mouse.x = VIEW_W * 0.8;
 game.input.mouse.y = VIEW_H * 0.35;
 game.input.keyDown('KeyK');
-stepN(30);
+stepN(48); // full draw: gold trajectory = full range
 shot('09-draw');
 game.input.keyUp('KeyK');
 stepN(8);
@@ -134,7 +134,7 @@ stepN(30);
   stepN(9);
   game.input.keyDown('KeyS');
   key('KeyJ');
-  stepN(5);
+  stepN(7);
   shot('18-air-down');
   game.input.keyUp('KeyS');
   stepN(45);
@@ -146,7 +146,7 @@ stepN(30);
   stepN(9);
   game.input.keyDown('KeyW');
   key('KeyJ');
-  stepN(5);
+  stepN(7);
   shot('19-air-up');
   game.input.keyUp('KeyW');
   stepN(45);
@@ -174,8 +174,19 @@ key('KeyS');
 key('Enter');
 stepN(5);
 shot('22-settings');
-key('Escape');
-key('Escape');
+// into the Controls page and start rebinding Jump
+for (let i = 0; i < 5; i++) key('KeyS');
+key('Enter');
+stepN(3);
+shot('23-controls');
+key('KeyS'); key('KeyS'); // left column down twice -> Jump row
+key('Enter');
+stepN(3);
+shot('24-rebinding');
+key('Escape'); // cancel the capture
+key('Escape'); // controls page -> main settings
+key('Escape'); // settings -> pause
+key('Escape'); // resume play
 stepN(5);
 
 console.log('done');

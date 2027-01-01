@@ -6,6 +6,7 @@
 import { VIEW_W, VIEW_H, ARROW_MAX } from '../core/constants.js';
 import { clamp, rr, withAlpha } from '../core/gfx.js';
 import { C } from '../core/theme.js';
+import { BINDABLE_ACTIONS, ACTION_LABELS, primaryBinding, formatBinding } from '../core/input.js';
 
 const SERIF = 'Georgia, "Times New Roman", serif';
 
@@ -29,7 +30,15 @@ export class HUD {
     ];
   }
 
-  settingsRows() {
+  settingsRows(page = 'main') {
+    if (page === 'controls') {
+      const rows = BINDABLE_ACTIONS.map(a => ({
+        id: `bind:${a}`, label: ACTION_LABELS[a], value: primaryBinding(a), action: a,
+      }));
+      rows.push({ id: 'resetKeys', label: 'Reset keys', value: 'Enter' });
+      rows.push({ id: 'back', label: 'Back', value: '' });
+      return rows;
+    }
     const s = this.g.settings;
     return [
       { id: 'sound', label: 'Sound', value: s.sound ? 'On' : 'Off' },
@@ -37,12 +46,27 @@ export class HUD {
       { id: 'grain', label: 'Film grain', value: s.grain ? 'On' : 'Off' },
       { id: 'shake', label: 'Screen shake', value: s.shake ? 'On' : 'Off' },
       { id: 'help', label: 'Control hints', value: s.help ? 'On' : 'Off' },
+      { id: 'controls', label: 'Controls', value: '›' },
       { id: 'fullscreen', label: 'Fullscreen', value: 'Enter' },
       { id: 'back', label: 'Back', value: '' },
     ];
   }
 
-  menuRects(rows) {
+  menuRects(rows, controls = false) {
+    if (controls) {
+      // Two columns so every binding fits the 480x270 buffer.
+      const colW = 188, gap = 16, rowH = 16;
+      const x0 = VIEW_W / 2 - (colW * 2 + gap) / 2;
+      const rowCount = Math.ceil(rows.length / 2);
+      const h = 34 + rowCount * rowH + 12;
+      const y0 = VIEW_H / 2 - h / 2 + 6;
+      return rows.map((r, i) => ({
+        ...r,
+        x: x0 + (i % 2) * (colW + gap),
+        y: y0 + 30 + Math.floor(i / 2) * rowH,
+        w: colW, h: rowH - 3,
+      }));
+    }
     const w = 210;
     const rowH = 19;
     const h = 34 + rows.length * rowH + 12;
@@ -91,7 +115,10 @@ export class HUD {
     }
 
     if (g.state === 'pause') this.drawMenu(x, 'PAUSED', this.pauseRows());
-    if (g.state === 'settings') this.drawMenu(x, 'SETTINGS', this.settingsRows());
+    if (g.state === 'settings') {
+      const controls = g.settingsPage === 'controls';
+      this.drawMenu(x, controls ? 'CONTROLS' : 'SETTINGS', this.settingsRows(g.settingsPage), controls);
+    }
     if (g.state === 'dead') this.drawDeath(x);
   }
 
@@ -145,30 +172,34 @@ export class HUD {
   drawPrompt(x, prompt) {
     const label = prompt.label;
     const px = VIEW_W / 2, py = VIEW_H - 34;
+    const keyLabel = primaryBinding('interact');
     x.font = `bold 12px ${SERIF}`;
-    const w = x.measureText(label).width + 34;
+    const labelW = x.measureText(label).width;
+    x.font = `bold 10px ${SERIF}`;
+    const keyW = Math.max(14, x.measureText(keyLabel).width + 8);
+    const w = labelW + keyW + 26;
     x.fillStyle = 'rgba(4,6,12,0.78)';
     rr(x, px - w / 2, py - 13, w, 22, 4);
     x.fill();
     x.strokeStyle = withAlpha(C.gold, 0.55);
     x.stroke();
     x.fillStyle = withAlpha(C.gold, 0.9);
-    rr(x, px - w / 2 + 6, py - 9, 14, 14, 2);
+    rr(x, px - w / 2 + 6, py - 9, keyW, 14, 2);
     x.fill();
     x.fillStyle = '#14100a';
     x.font = `bold 10px ${SERIF}`;
     x.textAlign = 'center';
-    x.fillText('E', px - w / 2 + 13, py + 1.5);
-    this.text(x, label, px + 12, py + 1.5, `bold 12px ${SERIF}`, C.uiInk, 'center');
+    x.fillText(keyLabel, px - w / 2 + 6 + keyW / 2, py + 1.5);
+    this.text(x, label, px - w / 2 + 14 + keyW + labelW / 2, py + 1.5, `bold 12px ${SERIF}`, C.uiInk, 'center');
   }
 
   drawHelp(x) {
     const lines = [
-      'A / D move · Space jump · S+Space drop',
-      'C roll · Shift sprint · J / LMB sword',
-      'Hold K / RMB — draw bow, release to loose',
-      'W / S in air + attack = high / low slash',
-      'E interact · Esc menu · Tab settings · M mute',
+      `${primaryBinding('left')} / ${primaryBinding('right')} move · ${primaryBinding('jump')} jump · ${primaryBinding('down')}+${primaryBinding('jump')} drop`,
+      `${primaryBinding('roll')} roll · ${primaryBinding('sprint')} sprint · ${formatBinding('attack')} sword`,
+      `Hold ${formatBinding('bow')} — draw bow, release to loose`,
+      `${primaryBinding('up')} / ${primaryBinding('down')} in air + attack = high / low slash`,
+      `${primaryBinding('interact')} interact · ${primaryBinding('pause')} menu · ${primaryBinding('settings')} settings · ${primaryBinding('mute')} mute`,
     ];
     x.font = `10px ${SERIF}`;
     let w = 0;
@@ -185,18 +216,21 @@ export class HUD {
     }
   }
 
-  drawMenu(x, title, rows) {
+  drawMenu(x, title, rows, controls = false) {
     x.fillStyle = 'rgba(2,3,7,0.62)';
     x.fillRect(0, 0, VIEW_W, VIEW_H);
 
-    const rects = this.menuRects(rows);
+    const rects = this.menuRects(rows, controls);
     const first = rects[0];
     const last = rects[rects.length - 1];
-    const panelH = last.y + last.h - first.y + 52;
+    const minX = Math.min(...rects.map(r => r.x));
+    const maxX = Math.max(...rects.map(r => r.x + r.w));
+    const maxY = Math.max(...rects.map(r => r.y + r.h));
+    const panelH = maxY - first.y + 52;
     const panelY = first.y - 40;
 
     x.fillStyle = 'rgba(5,7,13,0.88)';
-    rr(x, first.x - 14, panelY, first.w + 28, panelH, 6);
+    rr(x, minX - 14, panelY, (maxX - minX) + 28, panelH, 6);
     x.fill();
     x.strokeStyle = withAlpha(C.gold, 0.5);
     x.lineWidth = 1;
@@ -220,15 +254,30 @@ export class HUD {
         x.fillStyle = C.gold;
         x.fillRect(r.x - 6, r.y + r.h / 2 - 1, 4, 2);
       }
-      const label = r.value !== undefined && r.value !== ''
-        ? `${r.label}  —  ${r.value}`
-        : (r.id === 'fullscreen' ? r.label : r.label);
-      this.text(x, label, VIEW_W / 2, r.y + r.h / 2 + 4.5,
-        `bold ${on ? 12 : 11}px ${SERIF}`, on ? C.uiInk : withAlpha(C.uiInk, 0.72), 'center');
+      const rebindingThis = this.g.rebinding && r.id === `bind:${this.g.rebinding}`;
+      const label = rebindingThis
+        ? 'press a key…'
+        : (r.value !== undefined && r.value !== '' ? `${r.label}  —  ${r.value}` : r.label);
+      const fontPx = controls ? (on ? 11 : 10) : (on ? 12 : 11);
+      this.text(x, label, r.x + r.w / 2, r.y + r.h / 2 + 4,
+        `bold ${fontPx}px ${SERIF}`,
+        rebindingThis ? C.gold : (on ? C.uiInk : withAlpha(C.uiInk, 0.72)), 'center');
     }
 
-    this.text(x, 'W / S or mouse — choose · Enter — confirm · Esc — back',
-      VIEW_W / 2, last.y + last.h + 16, `10px ${SERIF}`, C.uiDim, 'center');
+    const footY = Math.max(...rects.map(r => r.y + r.h)) + 16;
+    if (this.g.rebinding) {
+      const pulse = 0.65 + Math.sin(this.g.time * 6) * 0.35;
+      x.globalAlpha = pulse;
+      this.text(x, `press a key or mouse button for ${ACTION_LABELS[this.g.rebinding]} — Esc cancels`,
+        VIEW_W / 2, footY, `bold 11px ${SERIF}`, C.gold, 'center');
+      x.globalAlpha = 1;
+    } else if (controls) {
+      this.text(x, `${primaryBinding('up')} / ${primaryBinding('down')} + ${primaryBinding('left')} / ${primaryBinding('right')} or mouse — choose · ${primaryBinding('confirm')} — change key · ${primaryBinding('pause')} — back`,
+        VIEW_W / 2, footY, `10px ${SERIF}`, C.uiDim, 'center');
+    } else {
+      this.text(x, `${primaryBinding('up')} / ${primaryBinding('down')} or mouse — choose · ${primaryBinding('confirm')} — confirm · ${primaryBinding('pause')} — back`,
+        VIEW_W / 2, footY, `10px ${SERIF}`, C.uiDim, 'center');
+    }
   }
 
   drawTitle(x, time) {
@@ -261,8 +310,8 @@ export class HUD {
       this.text(x, '— press any key —', cx, 143, `bold 13px ${SERIF}`, C.uiInk, 'center');
     }
 
-    this.text(x, 'A/D move · Space jump · C roll · J sword · hold K bow', cx, VIEW_H - 30, `10px ${SERIF}`, withAlpha(C.uiInk, 0.85), 'center');
-    this.text(x, 'Tab — settings   ·   M — mute', cx, VIEW_H - 16, `10px ${SERIF}`, C.uiDim, 'center');
+    this.text(x, `${primaryBinding('left')}/${primaryBinding('right')} move · ${primaryBinding('jump')} jump · ${primaryBinding('roll')} roll · ${primaryBinding('attack')} sword · hold ${primaryBinding('bow')} bow`, cx, VIEW_H - 30, `10px ${SERIF}`, withAlpha(C.uiInk, 0.85), 'center');
+    this.text(x, `${primaryBinding('settings')} — settings   ·   ${primaryBinding('mute')} — mute`, cx, VIEW_H - 16, `10px ${SERIF}`, C.uiDim, 'center');
   }
 
   drawDeath(x) {
@@ -280,7 +329,7 @@ export class HUD {
     x.shadowBlur = 16;
     x.fillText('THE THREAD IS CUT', VIEW_W / 2, VIEW_H / 2 - 6);
     x.shadowBlur = 0;
-    this.text(x, 'press  R  to rise again', VIEW_W / 2, VIEW_H / 2 + 20, `bold 13px ${SERIF}`, C.uiInk, 'center');
+    this.text(x, `press  ${primaryBinding('respawn')}  to rise again`, VIEW_W / 2, VIEW_H / 2 + 20, `bold 13px ${SERIF}`, C.uiInk, 'center');
     x.globalAlpha = 1;
   }
 

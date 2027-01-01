@@ -33,14 +33,21 @@ export const COMBO = [
   { windup: 0.14, active: 0.12, recover: 0.24, lunge: 90, a0: -1.55, a1: 1.25, r: 19, shake: 0.26 },
 ];
 
-// Bow & arrows (finite ammo, refilled at shrines)
+// Bow & arrows (finite ammo, refilled at shrines). The loose speed follows
+// the draw closely: a quick tap lobs a weak, short arrow, while a full draw
+// sends the arrow flying — with a trajectory preview while drawing.
 export const BOW_COST = 8;
 export const BOW_COOLDOWN = 0.28;
 export const ARROW_MAX = 40;
-export const ARROW_SPEED_MIN = 210;
-export const ARROW_SPEED_MAX = 380;
-export const ARROW_GRAV = 200;
-export const BOW_DRAW_TIME = 0.55;   // seconds of holding for a full draw
+export const ARROW_SPEED_MIN = 95;
+export const ARROW_SPEED_MAX = 560;
+export const ARROW_GRAV = 240;
+export const BOW_DRAW_TIME = 0.8;    // seconds of holding for a full draw
+
+export function arrowSpeedForCharge(charge) {
+  const t = Math.min(1, Math.max(0, charge));
+  return ARROW_SPEED_MIN + (ARROW_SPEED_MAX - ARROW_SPEED_MIN) * Math.pow(t, 1.35);
+}
 // Legacy aliases (older code paths)
 export const BOLT_SPEED = ARROW_SPEED_MAX;
 export const BOLT_GRAV = ARROW_GRAV;

@@ -4,7 +4,7 @@
 import { VIEW_W, VIEW_H } from '../core/constants.js';
 import { makeCanvas, getCtx, clamp, lerp, TAU, withAlpha } from '../core/gfx.js';
 import { RNG } from '../core/rng.js';
-import { Input } from '../core/input.js';
+import { Input, setBinding, resetBindings, formatCode, ACTION_LABELS } from '../core/input.js';
 import { Camera } from '../core/camera.js';
 import { Particles } from '../core/particles.js';
 import { Lighting } from '../core/lighting.js';
@@ -47,6 +47,8 @@ export class Game {
     this.settings = { sound: true, quality: 'high', grain: true, shake: true, help: true };
     this.menuSel = 0;
     this.settingsReturn = 'pause';
+    this.settingsPage = 'main'; // 'main' | 'controls'
+    this.rebinding = null;      // action id waiting for a new key/button
     this.camera.shakeEnabled = true;
     this.crows = [];
     this.crowT = 4;
@@ -65,18 +67,19 @@ export class Game {
     this.ashT = 0;
     this.moteT = 0;
     this.emberT = 0;
+    this.smokeT = 0;
 
     this.vignette = this.makeVignette();
     this.grain = this.makeGrain();
     this.fog = [];
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 24; i++) {
       this.fog.push({
         x: this.rng.range(0, this.level.W * 16),
-        y: this.rng.range(380, 500),
-        r: this.rng.range(40, 110),
-        sp: this.rng.range(0.15, 0.5),
+        y: this.rng.range(330, 515),
+        r: this.rng.range(52, 135),
+        sp: this.rng.range(0.12, 0.45),
         seed: this.rng.range(0, 100),
-        a: this.rng.range(0.05, 0.09),
+        a: this.rng.range(0.055, 0.11),
       });
     }
   }
@@ -95,6 +98,7 @@ export class Game {
     this.slashes.push({
       x: player.x, y: player.my, dir: player.facing,
       a0: an.a0, a1: an.a1, r: an.r, t: 0, dur: 0.17,
+      atkDir: player.atkDir,
     });
   }
 
@@ -228,8 +232,16 @@ export class Game {
         }
         break;
       case 'settings':
-        if (this.input.pressed('pause')) {
+        if (this.rebinding) {
+          this.updateRebinding();
+        } else if (this.input.pressed('pause') && this.settingsPage === 'controls') {
+          this.settingsPage = 'main';
+          this.menuSel = 5; // back to the Controls row
+          this.audio.ui();
+        } else if (this.input.pressed('pause')) {
           this.closeSettings();
+        } else if (this.settingsPage === 'controls') {
+          this.updateControlsMenu(this.hud.settingsRows('controls'), (id) => this.applySetting(id));
         } else {
           this.updateMenu(this.hud.settingsRows(), (id) => this.applySetting(id));
         }
@@ -249,11 +261,17 @@ export class Game {
   openSettings(ret) {
     this.settingsReturn = ret;
     this.state = 'settings';
+    this.settingsPage = 'main';
+    this.rebinding = null;
+    this.input.cancelCapture();
     this.menuSel = 0;
     this.audio.ui();
   }
 
   closeSettings() {
+    this.settingsPage = 'main';
+    this.rebinding = null;
+    this.input.cancelCapture();
     if (this.settingsReturn === 'title') {
       this.state = 'title';
     } else {
@@ -274,6 +292,49 @@ export class Game {
     if (inp.pressed('confirm') || inp.pressed('interact')) onPick(rows[this.menuSel].id);
   }
 
+  // While rebinding, the next key/mouse press becomes the action's binding
+  // (Esc/Backspace cancel, except that Esc may rebind the pause action).
+  updateRebinding() {
+    const cap = this.input.takeCapture();
+    if (!cap || !cap.code) return;
+    const action = this.rebinding;
+    const cancel = cap.code === 'Backspace' ||
+      (cap.code === 'Escape' && action !== 'pause');
+    if (cancel) {
+      this.hud.toast('Key change cancelled', 1.4);
+    } else if (setBinding(action, cap.code)) {
+      this.hud.toast(`${ACTION_LABELS[action]} → ${formatCode(cap.code)}`, 1.6);
+    }
+    this.rebinding = null;
+    this.audio.ui();
+  }
+
+  // Two-column controls page: W/S move within a column, A/D switch columns.
+  updateControlsMenu(rows, onPick) {
+    const inp = this.input;
+    const cols = 2;
+    const rowCount = Math.ceil(rows.length / cols);
+    const col = this.menuSel % cols;
+    const row = Math.floor(this.menuSel / cols);
+    const go = (r, c) => {
+      const rr = ((r % rowCount) + rowCount) % rowCount;
+      this.menuSel = Math.min(rows.length - 1, rr * cols + c);
+      this.audio.ui();
+    };
+    if (inp.pressed('up')) go(row - 1, col);
+    if (inp.pressed('down')) go(row + 1, col);
+    if (inp.pressed('left') || inp.pressed('right')) {
+      const c = (col + 1) % cols;
+      this.menuSel = Math.min(rows.length - 1, row * cols + c);
+      this.audio.ui();
+    }
+    if (inp.mousePressed('left')) {
+      const r = this.hud.rowAt(this.hud.menuRects(rows, true), inp.mouse.x, inp.mouse.y);
+      if (r >= 0) { this.menuSel = r; onPick(rows[r].id); return; }
+    }
+    if (inp.pressed('confirm') || inp.pressed('interact')) onPick(rows[this.menuSel].id);
+  }
+
   activatePause(id) {
     this.audio.ui();
     if (id === 'resume') this.state = 'play';
@@ -286,7 +347,34 @@ export class Game {
 
   applySetting(id) {
     const s = this.settings;
-    if (id === 'back') { this.closeSettings(); return; }
+    if (id === 'controls') {
+      this.settingsPage = 'controls';
+      this.menuSel = 0;
+      this.audio.ui();
+      return;
+    }
+    if (id === 'resetKeys') {
+      resetBindings();
+      this.hud.toast('Controls reset to defaults', 1.6);
+      this.audio.ui();
+      return;
+    }
+    if (id && id.startsWith('bind:')) {
+      this.rebinding = id.slice(5);
+      this.input.beginCapture(this.rebinding);
+      this.audio.ui();
+      return;
+    }
+    if (id === 'back') {
+      if (this.settingsPage === 'controls') {
+        this.settingsPage = 'main';
+        this.menuSel = 5;
+        this.audio.ui();
+        return;
+      }
+      this.closeSettings();
+      return;
+    }
     if (id === 'sound') {
       const m = this.audio.toggleMute();
       s.sound = !m;
@@ -321,7 +409,13 @@ export class Game {
   }
 
   fogMul() {
-    return this.settings.quality === 'low' ? 0.55 : 1;
+    return this.settings.quality === 'low' ? 0.5 : this.settings.quality === 'medium' ? 0.8 : 1.05;
+  }
+
+  // Outdoors = outside the crypt hill (rain must never fall indoors).
+  outdoorsHere() {
+    const x = this.player.x;
+    return x < 83 * 16 || x > 107 * 16;
   }
 
   updatePlay(dt) {
@@ -466,6 +560,21 @@ export class Game {
         });
       }
     }
+    // slow smoke wisps curling up from candle flames
+    this.smokeT -= dt;
+    if (this.smokeT <= 0) {
+      this.smokeT = 0.55 / pm;
+      const emitters = this.level.lights.filter(l => l.emit > 0);
+      if (emitters.length) {
+        const l = emitters[(Math.random() * emitters.length) | 0];
+        this.particles.add({
+          x: l.x + (Math.random() - 0.5) * 2, y: l.y - 3,
+          vx: 2 + Math.random() * 3, vy: -9 - Math.random() * 6,
+          life: 1.6 + Math.random(), size: 1.1, size1: 2.6,
+          color: '#77808f', alpha: 0.16, kind: 'circ',
+        });
+      }
+    }
     // crows crossing the moonlit sky
     this.crowT -= dt;
     if (this.crowT <= 0) {
@@ -514,26 +623,50 @@ export class Game {
 
     this.player.draw(x, this.time);
 
-    // sword arcs
+    // sword arcs — for air up/down slashes a translucent sector fills the
+    // exact hit hemisphere, and a bright leading tip rides the blade edge,
+    // so the effect can never read as a forward swing.
     for (const s of this.slashes) {
       const k = s.t / s.dur;
+      const ease = 1 - (1 - k) * (1 - k);
+      const sweep = s.a1 - s.a0;
+      const cur = s.a0 + sweep * ease;
+      const anti = s.a1 < s.a0;
       x.save();
       x.translate(s.x, s.y);
       x.scale(s.dir, 1);
+      if (s.atkDir === 'up' || s.atkDir === 'down') {
+        x.globalAlpha = (1 - k) * 0.13;
+        x.fillStyle = s.atkDir === 'up' ? '#bcd4ff' : '#ffd9a8';
+        x.beginPath();
+        x.moveTo(0, 0);
+        x.arc(0, 0, s.r + 2, s.a0, s.a1, anti);
+        x.closePath();
+        x.fill();
+      }
       x.globalAlpha = (1 - k) * 0.85;
       x.strokeStyle = '#e8f0f2';
       x.lineWidth = 4.5 * (1 - k * 0.4);
       x.beginPath();
-      x.arc(0, 0, s.r, s.a0, s.a1, s.a1 < s.a0);
+      x.arc(0, 0, s.r, s.a0, s.a1, anti);
       x.stroke();
       x.globalAlpha = (1 - k) * 0.45;
       x.strokeStyle = '#8fa3b8';
       x.lineWidth = 2;
       x.beginPath();
-      x.arc(0, 0, s.r - 3.5, s.a0, s.a1, s.a1 < s.a0);
+      x.arc(0, 0, s.r - 3.5, s.a0, s.a1, anti);
+      x.stroke();
+      // bright leading edge at the blade tip
+      const leadBack = cur - Math.sign(sweep) * 0.55;
+      x.globalAlpha = (1 - k) * 0.95;
+      x.strokeStyle = '#ffffff';
+      x.lineWidth = 5.5 * (1 - k * 0.35);
+      x.beginPath();
+      x.arc(0, 0, s.r, leadBack, cur, anti);
       x.stroke();
       x.restore();
     }
+    x.globalAlpha = 1;
 
     if (this.settings.quality !== 'low') this.level.drawForeground(x, this.time);
     this.particles.draw(x, camL, camT);
@@ -545,6 +678,7 @@ export class Game {
     this.renderLighting(camL, camT);
 
     this.drawFog(x, camL, camT);
+    if (this.settings.quality !== 'low' && this.outdoorsHere()) this.drawRain(x);
 
     x.drawImage(this.vignette, 0, 0);
     const gf = this.grain[(this.time * 24 | 0) % this.grain.length];
@@ -560,19 +694,19 @@ export class Game {
 
   renderLighting(camL, camT) {
     const L = this.lighting;
-    L.begin(0.70, '8,11,20');
+    L.begin(this.settings.quality === 'low' ? 0.70 : 0.63, '8,11,20');
 
     for (const z of this.level.darkZones) {
       L.darkZone(z.x - camL, z.y - camT, z.w, z.h, z.a);
     }
 
     // cold moonlight wash so the outdoors stays readable
-    L.light(VIEW_W / 2, VIEW_H * 0.35, 340, 0.22, '140,165,210', 0.04);
+    L.light(VIEW_W / 2, VIEW_H * 0.35, 340, 0.26, '140,165,210', 0.05);
 
     // the Penitent carries a faint warm lantern
     const p = this.player;
     const fl = 1 + Math.sin(this.time * 7) * 0.03;
-    L.light(p.x - camL, p.my - camT, 74 * fl, 0.85, '255,190,120', 0.12);
+    L.light(p.x - camL, p.my - camT, 88 * fl, 0.88, '255,190,120', 0.14);
 
     for (const l of this.level.lights) {
       const sx = l.x - camL;
@@ -596,6 +730,24 @@ export class Game {
     x.moveTo(sx - 7, sy - flap);
     x.quadraticCurveTo(sx - 3, sy + 1, sx, sy);
     x.quadraticCurveTo(sx + 3, sy + 1, sx + 7, sy - flap);
+    x.stroke();
+  }
+
+  // Fine drizzle outdoors (screen-space, deterministic so it needs no
+  // per-drop state): slanted streaks that wrap around the view.
+  drawRain(x) {
+    const n = this.settings.quality === 'high' ? 66 : 34;
+    const wind = 46, fall = 330;
+    x.strokeStyle = 'rgba(165,185,220,0.20)';
+    x.lineWidth = 1;
+    x.beginPath();
+    for (let i = 0; i < n; i++) {
+      const seed = i * 97.31;
+      const sx = ((seed * 13.7 + this.time * wind) % (VIEW_W + 40)) - 20;
+      const sy = ((seed * 7.3 + this.time * fall) % (VIEW_H + 24)) - 12;
+      x.moveTo(sx, sy);
+      x.lineTo(sx - 1.6, sy + 6);
+    }
     x.stroke();
   }
 

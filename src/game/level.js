@@ -11,6 +11,7 @@ import { makeCanvas, getCtx, clamp } from '../core/gfx.js';
 import { hash2 } from '../core/rng.js';
 import { TILE } from '../core/constants.js';
 import { buildTiles, buildDecor, drawBanner } from '../core/sprites.js';
+import { C } from '../core/theme.js';
 
 export class Level {
   constructor(rng) {
@@ -24,6 +25,7 @@ export class Level {
     this.darkZones = [];
     this.foreground = [];
     this.puddles = [];
+    this.shafts = [];
     this.effigies = [];
     this.altars = [];
     this.door = null;
@@ -140,6 +142,7 @@ export class Level {
     pillar(2, 4);
     pillar(24, 5); pillar(38, 5);
     pillar(48, 5); pillar(54, 5);
+    pillar(88, 7); pillar(104, 7); // crypt chamber columns (floor 31, ceiling 24)
 
     // Background arches
     S('arch', 27, { w: 40 });
@@ -147,15 +150,19 @@ export class Level {
     S('arch', 51, { w: 44 });
 
     // Hanging banners
+    S('banner', 16, { py: 27 * TILE - 62 });
     S('banner', 29, { py: 23 * TILE - 62 });
     S('banner', 53, { py: 23 * TILE - 62 });
+    S('banner', 72, { py: 27 * TILE - 62 });
+    S('banner', 84, { py: 25 * TILE - 62 });
     S('banner', 89, { py: 24 * TILE });
     S('banner', 99, { py: 24 * TILE });
+    S('banner', 114, { py: 27 * TILE - 62 });
     S('banner', 121, { py: 27 * TILE - 72 });
     S('banner', 124, { py: 27 * TILE - 72 });
 
     // Statues
-    S('statue', 50); S('statue', 56);
+    S('statue', 33); S('statue', 50); S('statue', 56);
     S('statueBig', 117); S('statueBig', 127);
 
     // Altars (rest points)
@@ -173,7 +180,7 @@ export class Level {
     this.decor.push({ type: 'door', px: 122.5 * TILE + 8, py: this.door.y, seed: 5 });
 
     // Candles (breakable props)
-    for (const tx of [6, 11, 25, 39, 49, 57, 70, 76, 81, 112, 118]) {
+    for (const tx of [6, 11, 16, 25, 33, 39, 49, 58, 70, 76, 81, 85, 105, 112, 118]) {
       const it = S('candle', tx);
       it.tips = d.candle.tips;
       it.img = d.candle.img;
@@ -199,6 +206,40 @@ export class Level {
     // Chandelier in the crypt
     const ch = { type: 'chandelier', px: 93.5 * TILE, py: 24 * TILE, seed: 42, tips: d.chandelier.tips, img: d.chandelier.img };
     this.decor.push(ch);
+
+    // Hanging chains under arches and the crypt ceiling (drawn swaying)
+    const chainAt = (px, py, seed) => this.decor.push({ type: 'chain', px, py, seed });
+    chainAt(27.5 * TILE, 23 * TILE - 66, 11);
+    chainAt(35.4 * TILE, 23 * TILE - 66, 23);
+    chainAt(51.3 * TILE, 23 * TILE - 66, 7);
+    chainAt(90 * TILE, 24 * TILE, 31);
+    chainAt(99 * TILE, 24 * TILE, 41);
+    chainAt(121 * TILE, 27 * TILE - 66, 53);
+
+    // Wall torches on pillars / gate wall (bracket point = py)
+    const torchAt = (px, py, seed) => {
+      const it = { type: 'torch', px, py, seed, tips: d.torch.tips, img: d.torch.img };
+      this.decor.push(it);
+      return it;
+    };
+    torchAt(24.5 * TILE, 23 * TILE - 34, 3);
+    torchAt(38.4 * TILE, 23 * TILE - 34, 17);
+    torchAt(54.5 * TILE, 23 * TILE - 34, 29);
+    torchAt(88.6 * TILE, 24 * TILE + 30, 37);
+    torchAt(104 * TILE + 2, 24 * TILE + 30, 43);
+    torchAt(119 * TILE - 6, 27 * TILE - 42, 47);
+
+    // Fallen columns + bone piles dressing the ground
+    for (const tx of [16, 33, 58, 72, 84, 112]) S('fallenColumn', tx);
+    for (const tx of [44, 69, 80, 91, 110]) S('bonePile', tx);
+
+    // Moonlight shafts spilling through the great arches / crypt mouth
+    const shaft = (x0, y0, wTop, len, tilt, seed) => this.shafts.push({ x0, y0, wTop, len, tilt, seed });
+    shaft(27.5 * TILE, 23 * TILE - 70, 26, 92, 14, 5);
+    shaft(35.5 * TILE, 23 * TILE - 70, 26, 92, 14, 9);
+    shaft(51.5 * TILE, 23 * TILE - 70, 30, 96, 16, 13);
+    shaft(84 * TILE, 25 * TILE - 40, 34, 74, 10, 21);
+    shaft(118 * TILE, 27 * TILE - 76, 30, 92, 12, 27);
 
     // Gravestones, trees, rubble
     for (const tx of [13, 15, 43, 70, 73, 75, 79, 82, 111, 115]) {
@@ -230,15 +271,16 @@ export class Level {
       else if (it.type === 'candleTall') addTips(it, 30, '255,186,105', 0.10, 0.4);
       else if (it.type === 'altar') addTips(it, 46, '255,196,120', 0.12, 0.6);
       else if (it.type === 'chandelier') addTips(it, 66, '255,190,110', 0.12, 0.8, true);
+      else if (it.type === 'torch') addTips(it, 38, '255,184,105', 0.11, 0.45);
     }
     // Sealed-gate glow
     this.lights.push({ x: 122.5 * TILE + 8, y: this.door.y - 34, r: 42, tint: '255,214,150', a: 0.07, emit: 0, seed: 9 });
 
     // Extra darkness pockets (screen-space rects in world coords)
     this.darkZones.push(
-      { x: 87 * TILE, y: 24 * TILE, w: 14 * TILE, h: 7 * TILE, a: 0.26 },  // crypt chamber
-      { x: 83 * TILE, y: 25 * TILE, w: 4 * TILE, h: 6 * TILE, a: 0.20 },   // entrance corridor
-      { x: 61 * TILE, y: 28 * TILE, w: 8 * TILE, h: 4 * TILE, a: 0.22 },   // chasm
+      { x: 87 * TILE, y: 24 * TILE, w: 14 * TILE, h: 7 * TILE, a: 0.17 },  // crypt chamber
+      { x: 83 * TILE, y: 25 * TILE, w: 4 * TILE, h: 6 * TILE, a: 0.13 },   // entrance corridor
+      { x: 61 * TILE, y: 28 * TILE, w: 8 * TILE, h: 4 * TILE, a: 0.16 },   // chasm
     );
   }
 
@@ -258,10 +300,13 @@ export class Level {
       const gy = this.groundYAt(tx);
       // only where the tile below the surface is really solid ground
       if (this.get(tx, gy) !== 1) continue;
-      if (rng.chance(0.17)) {
-        this.foreground.push({ type: 'grass', px: tx * TILE + rng.int(2, 14), py: gy * TILE, seed: rng.range(0, 100), h: rng.range(7, 13) });
-      } else if (rng.chance(0.035)) {
-        this.foreground.push({ type: 'fgstone', px: tx * TILE + 8, py: gy * TILE, seed: rng.range(0, 100), h: rng.range(8, 15) });
+      if (rng.chance(0.20)) {
+        this.foreground.push({ type: 'grass', px: tx * TILE + rng.int(2, 14), py: gy * TILE, seed: rng.range(0, 100), h: rng.range(7, 14) });
+      } else if (rng.chance(0.04)) {
+        this.foreground.push({ type: 'fgstone', px: tx * TILE + 8, py: gy * TILE, seed: rng.range(0, 100), h: rng.range(8, 16) });
+      } else if (rng.chance(0.018)) {
+        // near-camera broken column silhouette for foreground depth
+        this.foreground.push({ type: 'fgpillar', px: tx * TILE + 8, py: gy * TILE, seed: rng.range(0, 100), h: rng.range(34, 62) });
       }
     }
   }
@@ -292,6 +337,37 @@ export class Level {
         } else if (v === 2) {
           x.drawImage(T.platform, px, py);
         }
+      }
+    }
+
+    // Ground litter baked onto surface tiles: pebbles, cracks, bone chips
+    for (let tx = 0; tx < this.W; tx++) {
+      const gy = this.groundYAt(tx);
+      if (this.get(tx, gy) !== 1 || this.get(tx, gy - 1) === 1) continue;
+      const py = gy * TILE;
+      const h0 = hash2(tx, gy, 21);
+      if (h0 < 0.20) {
+        for (let i = 0; i < 3; i++) {
+          const ox = hash2(tx, i, 22) * 13;
+          x.fillStyle = i % 2 ? C.stoneDark : C.stoneEdge;
+          x.globalAlpha = 0.7;
+          x.fillRect(tx * TILE + ox, py + 13 + (i % 2), 2, 1);
+        }
+        x.globalAlpha = 1;
+      } else if (h0 < 0.28) {
+        x.strokeStyle = C.stoneDark;
+        x.lineWidth = 1;
+        x.beginPath();
+        let cx = tx * TILE + 3 + hash2(tx, gy, 23) * 6;
+        let cy = py + 1;
+        x.moveTo(cx, cy);
+        for (let i = 0; i < 3; i++) { cx += (hash2(tx, i, 24) - 0.5) * 5; cy += 3; x.lineTo(cx, cy); }
+        x.stroke();
+      } else if (h0 < 0.34) {
+        x.fillStyle = C.boneDark;
+        x.globalAlpha = 0.75;
+        x.fillRect(tx * TILE + 4 + hash2(tx, gy, 25) * 6, py + 13, 4, 1);
+        x.globalAlpha = 1;
       }
     }
 
@@ -328,12 +404,22 @@ export class Level {
         case 'rubble':
           x.drawImage(this.dec.rubble[it.v], it.px - 6, it.py - 7);
           break;
+        case 'fallenColumn':
+          x.drawImage(this.dec.fallenColumn, it.px - 18, it.py - 12);
+          break;
+        case 'bonePile':
+          x.drawImage(this.dec.bonePile, it.px - 10, it.py - 8);
+          break;
+        case 'torch':
+          x.drawImage(it.img, it.px - it.img.width / 2, it.py - it.img.height);
+          break;
         case 'candle':
         case 'candleTall':
           // drawn per-frame in drawFront (breakable)
           break;
         case 'vine':
-          x.drawImage(this.dec.vine, it.px - 13, it.py);
+        case 'chain':
+          // drawn per-frame in drawFront (swaying)
           break;
         // banners & flames are animated -> drawn per frame
       }
@@ -352,9 +438,32 @@ export class Level {
       x.fillStyle = `rgba(180,200,235,${0.10 + sh * 0.10})`;
       x.fillRect(pd.px - pd.w * 0.22 + sh * 3, pd.py + 0.8, pd.w * 0.3, 1);
     }
+    // moonlight shafts through arches (slow breathing alpha)
+    for (const sh of this.shafts) {
+      const a = 0.045 + Math.sin(time * 0.6 + sh.seed * 2.1) * 0.014;
+      const g = x.createLinearGradient(sh.x0, sh.y0, sh.x0 + sh.tilt, sh.y0 + sh.len);
+      g.addColorStop(0, `rgba(175,200,240,${a + 0.03})`);
+      g.addColorStop(1, 'rgba(175,200,240,0)');
+      x.fillStyle = g;
+      x.beginPath();
+      x.moveTo(sh.x0 - sh.wTop / 2, sh.y0);
+      x.lineTo(sh.x0 + sh.wTop / 2, sh.y0);
+      x.lineTo(sh.x0 + sh.tilt + sh.wTop * 0.9, sh.y0 + sh.len);
+      x.lineTo(sh.x0 + sh.tilt - sh.wTop * 0.9, sh.y0 + sh.len);
+      x.closePath();
+      x.fill();
+    }
+
     for (const it of this.decor) {
       if (it.type === 'banner') {
         drawBanner(x, this.dec.banner, it.px, it.py, time, it.seed);
+      } else if (it.type === 'vine' || it.type === 'chain') {
+        const img = it.type === 'vine' ? this.dec.vine : this.dec.chain;
+        x.save();
+        x.translate(it.px, it.py);
+        x.rotate(Math.sin(time * 1.1 + it.seed * 3.3) * 0.045);
+        x.drawImage(img, -img.width / 2, 0);
+        x.restore();
       } else if ((it.type === 'candle' || it.type === 'candleTall') && !it.broken) {
         x.drawImage(it.img, it.px - it.img.width / 2, it.py - it.img.height);
       } else if (it.type === 'chandelier') {
@@ -392,7 +501,7 @@ export class Level {
           );
           x.stroke();
         }
-      } else {
+      } else if (fg.type === 'fgstone') {
         x.fillStyle = 'rgba(11,16,28,0.92)';
         x.beginPath();
         x.moveTo(fg.px - 5, fg.py);
@@ -401,6 +510,21 @@ export class Level {
         x.lineTo(fg.px + 5, fg.py);
         x.closePath();
         x.fill();
+      } else {
+        // broken near-camera column: jagged silhouette with a capital stub
+        const w2 = 7;
+        const top = fg.py - fg.h;
+        x.fillStyle = 'rgba(9,13,24,0.94)';
+        x.fillRect(fg.px - w2, top + 6, w2 * 2, fg.h - 6);
+        x.fillRect(fg.px - w2 - 2, top + 2, w2 * 2 + 4, 5); // capital
+        x.beginPath(); // jagged break on one side
+        x.moveTo(fg.px + w2, top + 6);
+        x.lineTo(fg.px + w2 - 4, top + 11);
+        x.lineTo(fg.px + w2, top + 16);
+        x.closePath();
+        x.fill();
+        x.fillStyle = 'rgba(120,140,180,0.25)';
+        x.fillRect(fg.px - w2, top + 2, 1, fg.h - 2); // moonlit edge
       }
     }
   }
@@ -409,7 +533,7 @@ export class Level {
   drawFlames(x, time, drawFlameFn) {
     for (const it of this.decor) {
       if (it.broken) continue;
-      if (it.type !== 'candle' && it.type !== 'candleTall' && it.type !== 'chandelier') continue;
+      if (it.type !== 'candle' && it.type !== 'candleTall' && it.type !== 'chandelier' && it.type !== 'torch') continue;
       const anchorTop = it.type === 'chandelier';
       for (const tip of it.tips) {
         const wx = it.px - it.img.width / 2 + tip.x;

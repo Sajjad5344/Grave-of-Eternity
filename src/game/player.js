@@ -34,6 +34,7 @@ export class Player {
     this.bowCd = 0; this.bowPose = 0;
     this.arrows = K.ARROW_MAX;
     this.drawing = false; this.drawCharge = 0;
+    this.lastShotSpeed = 0; this.lastShotCharge = 0;
     this.atkDir = 'side';
     this.sitting = false;
     this.ifr = 0;
@@ -165,7 +166,7 @@ export class Player {
       g.camera.shake(0.07);
     }
 
-    const atkPressed = input.pressed('attack') || input.mousePressed('left');
+    const atkPressed = input.pressed('attack'); // LMB is part of the binding
     if (atkPressed && this.drawing) this.drawing = false; // cancel the draw
     if (atkPressed && this.st >= K.ATTACK_COST) {
       if (this.action === 'attack') {
@@ -176,8 +177,8 @@ export class Player {
       }
     }
 
-    const bowPressed = input.pressed('bow') || input.mousePressed('right');
-    const bowReleased = input.released('bow') || input.mouseReleased('right');
+    const bowPressed = input.pressed('bow'); // RMB is part of the binding
+    const bowReleased = input.released('bow');
     if (bowPressed && !this.drawing && this.action !== 'roll') {
       if (this.arrows <= 0) {
         this.bowCd = 0.3;
@@ -198,7 +199,9 @@ export class Player {
       this.facing = mw.x < this.x ? -1 : 1;
       if (bowReleased) {
         this.drawing = false;
-        this.fireArrow(Math.max(0.3, this.drawCharge));
+        // The loose follows the draw exactly: a tap shoots a weak lob,
+        // a long hold shoots at full speed.
+        this.fireArrow(this.drawCharge);
         this.drawCharge = 0;
       }
     }
@@ -254,11 +257,15 @@ export class Player {
   }
 
   // Sword angles for the current swing, honouring air up/down attacks.
+  // Angles are local (0 = facing, -PI/2 = up, +PI/2 = down). The air sweeps
+  // stay entirely in the upper/lower hemisphere — they never pass through
+  // "forward" — so the blade, the arc effect and the hit sector all agree.
+  // `w0` is the windup pose the blade eases from at the start of the swing.
   attackAngles() {
     const c = K.COMBO[this.combo] || K.COMBO[0];
-    if (this.atkDir === 'up') return { a0: 1.15, a1: -1.85, r: c.r };
-    if (this.atkDir === 'down') return { a0: -0.85, a1: 1.95, r: c.r };
-    return { a0: c.a0, a1: c.a1, r: c.r };
+    if (this.atkDir === 'up') return { a0: -0.55, a1: -2.25, w0: 1.05, r: 20 };
+    if (this.atkDir === 'down') return { a0: 0.55, a1: 2.25, w0: -1.05, r: 20 };
+    return { a0: c.a0, a1: c.a1, w0: IDLE_SWORD, r: c.r };
   }
 
   startAttack(i) {
@@ -279,21 +286,61 @@ export class Player {
     g.audio.swing(i);
   }
 
+  arrowSpeed(charge) {
+    return K.arrowSpeedForCharge(clamp(charge, 0, 1));
+  }
+
+  bowOrigin() {
+    return {
+      x: this.x + Math.cos(this.aimAng) * 12,
+      y: this.my + Math.sin(this.aimAng) * 12,
+    };
+  }
+
   fireArrow(charge = 1) {
     const g = this.g;
     if (this.arrows <= 0) return;
-    const ang = this.aimAng;
-    const speed = lerp(K.ARROW_SPEED_MIN, K.ARROW_SPEED_MAX, charge);
-    const bx = this.x + Math.cos(ang) * 12;
-    const by = this.my + Math.sin(ang) * 12;
-    g.arrows.push(new Arrow(bx, by, Math.cos(ang) * speed, Math.sin(ang) * speed));
+    const c = clamp(charge, 0, 1);
+    const speed = this.arrowSpeed(c);
+    const o = this.bowOrigin();
+    g.arrows.push(new Arrow(o.x, o.y, Math.cos(this.aimAng) * speed, Math.sin(this.aimAng) * speed, c));
+    this.lastShotSpeed = speed;
+    this.lastShotCharge = c;
     this.arrows--;
     this.bowCd = K.BOW_COOLDOWN;
     this.bowPose = 0.3;
     this.st -= K.BOW_COST;
     this.stDelay = K.ST_REGEN_DELAY;
-    g.audio.bow(charge);
-    g.camera.shake(0.04);
+    g.audio.bow(c);
+    g.camera.shake(0.04 + c * 0.05);
+  }
+
+  // Dotted aim preview while drawing: simulates the exact arrow flight, so
+  // the dots reach precisely as far as the current draw would shoot.
+  drawAimTrajectory(x) {
+    if (!this.drawing) return;
+    const lvl = this.g.level;
+    const speed = this.arrowSpeed(this.drawCharge);
+    let { x: px, y: py } = this.bowOrigin();
+    let vx = Math.cos(this.aimAng) * speed;
+    let vy = Math.sin(this.aimAng) * speed;
+    const dt = 1 / 240;
+    const full = this.drawCharge > 0.98;
+    for (let i = 0; i < 300; i++) {
+      vy += K.ARROW_GRAV * dt;
+      px += vx * dt;
+      py += vy * dt;
+      if (lvl.solidAtPx(px, py)) break;
+      if (py > lvl.H * 16 + 8 || px < -8 || px > lvl.W * 16 + 8) break;
+      if (i % 7 !== 0) continue;
+      const k = i / 300;
+      x.globalAlpha = (full ? 0.95 : 0.75) * (1 - k * 0.7);
+      x.fillStyle = full ? '#ffd98a' : '#cfd8e8';
+      x.beginPath();
+      x.arc(px, py, full ? 1.5 : 1.15, 0, TAU);
+      x.fill();
+    }
+    x.globalAlpha = 1;
   }
 
   damage(n, dir) {
@@ -410,6 +457,8 @@ export class Player {
     x.ellipse(p.x, p.y + 1.5, 8, 2.2, 0, 0, TAU);
     x.fill();
 
+    this.drawAimTrajectory(x);
+
     x.save();
     x.translate(Math.round(p.x), Math.round(p.y));
 
@@ -425,6 +474,16 @@ export class Player {
     }
 
     x.scale(p.facing, 1);
+
+    // Air directional attacks lean the whole body into the swing: an up
+    // slash arcs overhead with the body rearing back, a down slash dives
+    // head-first toward the ground.
+    if (this.action === 'attack' && this.atkDir !== 'side') {
+      const c0 = K.COMBO[this.combo] || K.COMBO[0];
+      const prog = clamp(this.attackT / Math.max(0.01, c0.windup + c0.active), 0, 1);
+      const amt = Math.sin(prog * Math.PI);
+      x.rotate((this.atkDir === 'up' ? -0.1 : 0.17) * amt);
+    }
 
     const st = this.animState;
     const walking = st === 'walk' || st === 'sprint';
@@ -579,12 +638,16 @@ export class Player {
     let theta = IDLE_SWORD;
     if (this.action === 'attack' && c) {
       const t = this.attackT;
+      // Recover to the idle angle nearest the swing's end (an up slash ends
+      // at -2.25, so it eases to IDLE-TAU rather than sweeping back through
+      // "forward" again).
+      const idleEnd = ang.a1 < -0.5 ? IDLE_SWORD - TAU : IDLE_SWORD;
       if (t < c.windup) {
-        theta = lerp(IDLE_SWORD, ang.a0, easeOut(t / c.windup));
+        theta = lerp(ang.w0 !== undefined ? ang.w0 : IDLE_SWORD, ang.a0, easeOut(t / c.windup));
       } else if (t < c.windup + c.active) {
         theta = lerp(ang.a0, ang.a1, easeOut((t - c.windup) / c.active));
       } else {
-        theta = lerp(ang.a1, IDLE_SWORD, easeOut((t - c.windup - c.active) / c.recover));
+        theta = lerp(ang.a1, idleEnd, easeOut((t - c.windup - c.active) / c.recover));
       }
     } else if (!this.onGround) {
       theta = 1.85;
@@ -592,7 +655,13 @@ export class Player {
       theta = IDLE_SWORD + Math.sin(ph) * 0.14;
     }
 
-    const handX = 4.5, handY = -12 + bob;
+    let handX = 4.5, handY = -12 + bob;
+    if (this.action === 'attack' && this.atkDir !== 'side') {
+      const prog = clamp(this.attackT / Math.max(0.01, c.windup + c.active), 0, 1);
+      const e = easeOut(prog);
+      if (this.atkDir === 'up') { handY = lerp(handY, -20.5 + bob, e); handX = lerp(handX, 3, e); }
+      else { handY = lerp(handY, -4.5 + bob, e); handX = lerp(handX, 5.5, e); }
+    }
     x.strokeStyle = robeLite;
     x.lineWidth = 2.2;
     x.beginPath();

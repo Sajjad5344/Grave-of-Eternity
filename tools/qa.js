@@ -10,6 +10,7 @@ import { createCanvas } from '@napi-rs/canvas';
 globalThis.__makeCanvas = (w, h) => createCanvas(w, h);
 
 const { Game } = await import('../src/game/game.js');
+const { BIND, resetBindings, primaryBinding } = await import('../src/core/input.js');
 const { VIEW_W, VIEW_H } = await import('../src/core/constants.js');
 
 const view = createCanvas(VIEW_W, VIEW_H);
@@ -30,6 +31,11 @@ function setKey(code, down) {
 function clearKeys() { for (const c of [...held]) setKey(c, false); }
 function step(n = 1) { for (let i = 0; i < n; i++) game.step(STEP); }
 function tap(code) { setKey(code, true); step(1); setKey(code, false); step(1); }
+function angleInSweepQA(a, a0, a1) {
+  const TAU = Math.PI * 2;
+  const n = (v) => ((v % TAU) + TAU) % TAU;
+  return a1 >= a0 ? n(a - a0) <= n(a1 - a0) : n(a0 - a) <= n(a0 - a1);
+}
 function teleport(x, y) {
   const p = game.player;
   p.x = x; p.y = y; p.vx = 0; p.vy = 0;
@@ -141,8 +147,8 @@ check('game starts in play state', game.state === 'play');
   game.input.mouse.y = (e.y - 16) - cam.top;
   const arrowsBefore = p.arrows;
   setKey('KeyK', true);
-  step(36); // ~0.6s draw
-  const wasDrawing = p.drawing === true && p.drawCharge > 0.8;
+  step(54); // ~0.9s draw -> full charge (BOW_DRAW_TIME = 0.8s)
+  const wasDrawing = p.drawing === true && p.drawCharge > 0.95;
   setKey('KeyK', false); // release -> loose
   step(2);
   check('holding the bow key draws it (charge builds)', wasDrawing, `charge=${p.drawCharge.toFixed(2)}`);
@@ -156,6 +162,38 @@ check('game starts in play state', game.state === 'play');
   setKey('KeyK', true); step(3); setKey('KeyK', false); step(2);
   check('empty quiver cannot draw', p.drawing === false && p.arrows === 0);
   p.arrows = 40;
+  step(20);
+
+  // Arrow range must follow the draw: short hold = short lob, full hold = long shot.
+  const shootTravel = (frames) => {
+    teleport(470, 23 * 16);
+    p.arrows = 40; p.st = p.maxst; p.bowCd = 0; p.drawing = false;
+    game.arrows.length = 0;
+    const e0 = game.effigies[0];
+    const e0x = e0.x;
+    e0.x = -9999; // keep the training effigy out of the flight path
+    const cam2 = game.camera;
+    game.input.mouse.x = (p.x + 220) - cam2.left;
+    game.input.mouse.y = (p.my - 47) - cam2.top; // aim ~12 degrees up
+    setKey('KeyK', true); step(frames); setKey('KeyK', false); step(1);
+    const a = game.arrows[game.arrows.length - 1];
+    if (!a) { e0.x = e0x; return { travel: 0, speed: 0 }; }
+    const startX = a.x;
+    let maxX = a.x;
+    for (let i = 0; i < 150 && !a.dead; i++) { step(1); if (a.x > maxX) maxX = a.x; }
+    e0.x = e0x;
+    return { travel: maxX - startX, speed: p.lastShotSpeed };
+  };
+  const weak = shootTravel(12);
+  const mid = shootTravel(24);
+  const full = shootTravel(48);
+  check('arrow speed grows with the draw',
+    weak.speed < mid.speed && mid.speed < full.speed && full.speed > mid.speed * 1.5,
+    `weak=${weak.speed.toFixed(0)} mid=${mid.speed.toFixed(0)} full=${full.speed.toFixed(0)} px/s`);
+  check('arrow range grows with the draw',
+    weak.travel > 5 && mid.travel > weak.travel * 1.25 && full.travel > mid.travel * 1.25,
+    `travel weak=${weak.travel.toFixed(0)} mid=${mid.travel.toFixed(0)} full=${full.travel.toFixed(0)} px`);
+  p.arrows = 40; p.st = p.maxst;
   step(20);
 }
 
@@ -179,6 +217,10 @@ check('game starts in play state', game.state === 'play');
   setKey('KeyS', true);
   tap('KeyJ');
   check('airborne + S + attack = downward slash', p.atkDir === 'down', `atkDir=${p.atkDir}`);
+  const dAng = p.attackAngles();
+  check('down slash sweep stays in the lower hemisphere (never forward)',
+    dAng.a0 > 0 && !angleInSweepQA(0, dAng.a0, dAng.a1) && angleInSweepQA(Math.PI / 2, dAng.a0, dAng.a1),
+    `a0=${dAng.a0.toFixed(2)} a1=${dAng.a1.toFixed(2)}`);
   setKey('KeyS', false);
   step(50);
   teleport(lvl.spawnPx.x + 40, lvl.spawnPx.y);
@@ -186,6 +228,10 @@ check('game starts in play state', game.state === 'play');
   setKey('KeyW', true);
   tap('KeyJ');
   check('airborne + W + attack = upward slash', p.atkDir === 'up', `atkDir=${p.atkDir}`);
+  const uAng = p.attackAngles();
+  check('up slash sweep stays in the upper hemisphere (never forward)',
+    uAng.a1 < 0 && !angleInSweepQA(0, uAng.a0, uAng.a1) && angleInSweepQA(-Math.PI / 2, uAng.a0, uAng.a1),
+    `a0=${uAng.a0.toFixed(2)} a1=${uAng.a1.toFixed(2)}`);
   setKey('KeyW', false);
   step(50);
 }
@@ -218,6 +264,34 @@ check('game starts in play state', game.state === 'play');
   tap('Escape');
   check('Esc in pause resumes play', game.state === 'play', `state=${game.state}`);
   step(10);
+}
+
+// ------------------------------------------------- K: rebindable controls (Settings -> Controls)
+{
+  tap('Escape'); // pause
+  tap('KeyS');   // -> Settings row
+  tap('Enter');  // settings main page
+  for (let i = 0; i < 5; i++) tap('KeyS'); // -> Controls row (index 5)
+  tap('Enter');
+  check('settings has a Controls page', game.state === 'settings' && game.settingsPage === 'controls',
+    `state=${game.state} page=${game.settingsPage}`);
+  tap('KeyS'); tap('KeyS'); // left column twice -> Jump row
+  tap('Enter');
+  check('selecting Jump starts a key capture', game.rebinding === 'jump', `rebinding=${game.rebinding}`);
+  game.input.keyDown('KeyL');
+  step(2);
+  check('pressed key becomes the new Jump binding', BIND.jump[0] === 'KeyL' && game.rebinding === null,
+    `jump=${primaryBinding('jump')}`);
+  tap('Escape'); // controls page -> main settings
+  tap('Escape'); // settings -> pause
+  tap('Escape'); // pause -> play
+  teleport(lvl.spawnPx.x, lvl.spawnPx.y);
+  tap('KeyL');
+  check('rebound key (L) actually jumps', p.vy < -40 || !p.onGround, `vy=${p.vy.toFixed(0)} onGround=${p.onGround}`);
+  step(40);
+  resetBindings();
+  check('reset restores default bindings', primaryBinding('jump') === 'Space' && BIND.attack.includes('MouseLeft'),
+    `jump=${primaryBinding('jump')}`);
 }
 
 // ------------------------------------------------- render smoke test

@@ -5,10 +5,11 @@ import { C } from '../core/theme.js';
 import * as K from '../core/constants.js';
 
 export class Arrow {
-  constructor(x, y, vx, vy) {
+  constructor(x, y, vx, vy, charge = 1) {
     this.x = x; this.y = y;
     this.px = x; this.py = y;
     this.vx = vx; this.vy = vy;
+    this.charge = charge;
     this.t = 0;
     this.stuck = 0;
     this.dead = false;
@@ -24,10 +25,44 @@ export class Arrow {
     }
     if (this.t > 3) { this.dead = true; return; }
 
-    this.vy += K.ARROW_GRAV * dt;
-    this.px = this.x; this.py = this.y;
-    this.x += this.vx * dt;
-    this.y += this.vy * dt;
+    // Integrate in substeps (max ~4px each) so a full-draw arrow travelling
+    // at 560px/s cannot tunnel through candles, walls or effigies.
+    const speed = Math.hypot(this.vx, this.vy);
+    const steps = Math.max(1, Math.ceil((speed * dt) / 4));
+    const sdt = dt / steps;
+    for (let i = 0; i < steps; i++) {
+      this.vy += K.ARROW_GRAV * sdt;
+      this.px = this.x; this.py = this.y;
+      this.x += this.vx * sdt;
+      this.y += this.vy * sdt;
+
+      // breakable ground props (candles etc.)
+      if (g.breakDecorAt(this.x, this.y)) { this.dead = true; return; }
+
+      // tiles
+      if (g.level.solidAtPx(this.x, this.y)) {
+        this.x = this.px; this.y = this.py;
+        this.stuck = 0.8;
+        g.audio.knock();
+        g.particles.burst(this.x, this.y, 4, {
+          speed: 24, life: 0.35, size: 1.1, color: '#6a7386', g: 120, spread: 3,
+        });
+        return;
+      }
+
+      // effigies
+      let hit = false;
+      for (const e of g.effigies) {
+        if (Math.hypot(e.x - this.x, (e.y - 14) - this.y) < 12) {
+          e.hit(Math.sign(this.vx) || 1);
+          g.onEffigyHit(e, 'bow');
+          this.dead = true;
+          hit = true;
+          break;
+        }
+      }
+      if (hit) return;
+    }
 
     this.trailT -= dt;
     if (this.trailT <= 0) {
@@ -36,30 +71,6 @@ export class Arrow {
         x: this.x, y: this.y, vx: 0, vy: 0, life: 0.18,
         size: 0.8, color: '#9a8a68', alpha: 0.4, kind: 'circ',
       });
-    }
-
-    // breakable ground props (candles etc.)
-    if (g.breakDecorAt(this.x, this.y)) { this.dead = true; return; }
-
-    // tiles
-    if (g.level.solidAtPx(this.x, this.y)) {
-      this.x = this.px; this.y = this.py;
-      this.stuck = 0.8;
-      g.audio.knock();
-      g.particles.burst(this.x, this.y, 4, {
-        speed: 24, life: 0.35, size: 1.1, color: '#6a7386', g: 120, spread: 3,
-      });
-      return;
-    }
-
-    // effigies
-    for (const e of g.effigies) {
-      if (Math.hypot(e.x - this.x, (e.y - 14) - this.y) < 12) {
-        e.hit(Math.sign(this.vx) || 1);
-        g.onEffigyHit(e, 'bow');
-        this.dead = true;
-        return;
-      }
     }
   }
 

@@ -61,7 +61,23 @@ export class Parallax {
     const c = makeCanvas(STRIP_W, this.vh);
     const x = getCtx(c);
     const rng = this.rng;
-    const baseY = this.vh * 0.86;
+    const baseY = this.vh * 0.80;
+
+    // Distant mountain ridge behind the skyline
+    x.fillStyle = 'rgba(42,58,96,0.5)';
+    x.beginPath();
+    x.moveTo(0, baseY);
+    let rx = 0;
+    while (rx < STRIP_W) {
+      const peak = rng.range(18, 58);
+      const step = rng.range(26, 70);
+      x.lineTo(rx + step / 2, baseY - peak);
+      x.lineTo(rx + step, baseY - rng.range(2, 10));
+      rx += step;
+    }
+    x.lineTo(STRIP_W, baseY);
+    x.closePath();
+    x.fill();
 
     // Ground band
     x.fillStyle = C.far;
@@ -95,6 +111,13 @@ export class Parallax {
           x.closePath();
           x.fill();
         }
+        // a few candle-lit windows in the far towers
+        for (let k = 0; k < 3; k++) {
+          if (!rng.chance(0.55)) continue;
+          x.fillStyle = `rgba(255,196,120,${rng.range(0.35, 0.8)})`;
+          x.fillRect(px + rng.range(3, w - 4), baseY - h + rng.range(14, h - 12), 2, 3);
+        }
+        x.fillStyle = C.far;
         px += w + rng.range(8, 26);
       } else if (kind < 0.8) {
         // Broken tower
@@ -104,6 +127,11 @@ export class Parallax {
         x.fillRect(px, baseY - h, w, h);
         // crenellation
         for (let k = 0; k < w; k += 6) x.fillRect(px + k, baseY - h - 4, 3, 4);
+        if (rng.chance(0.7)) {
+          x.fillStyle = `rgba(255,196,120,${rng.range(0.35, 0.75)})`;
+          x.fillRect(px + w / 2 - 1, baseY - h + rng.range(10, Math.max(12, h - 10)), 2, 3);
+        }
+        x.fillStyle = C.far;
         px += w + rng.range(10, 30);
       } else {
         // Low chapel block with apse
@@ -127,7 +155,7 @@ export class Parallax {
     const c = makeCanvas(STRIP_W, this.vh);
     const x = getCtx(c);
     const rng = this.rng;
-    const baseY = this.vh * 0.94;
+    const baseY = this.vh * 0.87;
 
     x.fillStyle = C.mid;
     x.fillRect(0, baseY, STRIP_W, this.vh - baseY);
@@ -218,9 +246,36 @@ export class Parallax {
     x.beginPath(); x.arc(mx - 4, my - 3, 2.5, 0, TAU); x.fill();
     x.beginPath(); x.arc(mx + 4, my + 4, 1.8, 0, TAU); x.fill();
     x.beginPath(); x.arc(mx + 1, my - 6, 1.3, 0, TAU); x.fill();
+    x.beginPath(); x.arc(mx - 7, my + 5, 1.4, 0, TAU); x.fill();
+    x.beginPath(); x.arc(mx + 7, my - 2, 1.1, 0, TAU); x.fill();
+    // thin halo ring
+    x.strokeStyle = 'rgba(190,208,238,0.20)';
+    x.lineWidth = 1;
+    x.beginPath(); x.arc(mx, my, 17, 0, TAU); x.stroke();
+
+    // Occasional shooting star (a 0.8s streak every ~23s)
+    const cyc = time % 23;
+    if (cyc < 0.8) {
+      const sx = ((time * 37) % (this.vw + 160)) - 80;
+      const sy = 34 + ((time * 13) % 60);
+      const fade = 1 - cyc / 0.8;
+      x.strokeStyle = `rgba(215,228,250,${0.75 * fade})`;
+      x.lineWidth = 1.2;
+      x.beginPath();
+      x.moveTo(sx, sy);
+      x.lineTo(sx - 26, sy + 9);
+      x.stroke();
+    }
 
     // Stars
     this.drawStrip(x, this.stars, camLeft * this.starF);
+
+    // Atmospheric haze thickening toward the horizon
+    const hz = x.createLinearGradient(0, h * 0.42, 0, h);
+    hz.addColorStop(0, 'rgba(24,34,62,0)');
+    hz.addColorStop(1, 'rgba(24,34,62,0.38)');
+    x.fillStyle = hz;
+    x.fillRect(0, h * 0.42, w, h * 0.58);
 
     // Clouds
     x.fillStyle = C.cloud;
@@ -230,6 +285,8 @@ export class Parallax {
       x.beginPath();
       x.ellipse(cx, cl.y, cl.w / 2, cl.h / 2, 0, 0, TAU);
       x.ellipse(cx + cl.w * 0.25, cl.y - cl.h * 0.4, cl.w / 3, cl.h / 2, 0, 0, TAU);
+      x.ellipse(cx - cl.w * 0.3, cl.y - cl.h * 0.25, cl.w / 3.4, cl.h / 1.8, 0, 0, TAU);
+      x.ellipse(cx + cl.w * 0.08, cl.y + cl.h * 0.3, cl.w / 2.4, cl.h / 2.2, 0, 0, TAU);
       x.fill();
     }
     x.globalAlpha = 1;

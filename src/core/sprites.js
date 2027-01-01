@@ -36,6 +36,31 @@ function stoneTile(rng, { top = false, moss = false } = {}) {
   }
   x.globalAlpha = 1;
 
+  // broad tonal blotches so large stone masses break into weathered zones
+  for (let i = 0; i < 3; i++) {
+    x.fillStyle = rng.chance(0.55) ? C.stoneDark : C.stone3;
+    x.globalAlpha = rng.range(0.10, 0.22);
+    x.fillRect(rng.int(0, 10), rng.int(0, 11), rng.int(3, 6), rng.int(2, 4));
+  }
+  x.globalAlpha = 1;
+
+  // chisel specks + occasional carved ward glyph
+  for (let i = 0; i < 9; i++) {
+    x.fillStyle = rng.chance(0.5) ? C.stoneEdge : C.stoneDark;
+    x.globalAlpha = rng.range(0.25, 0.6);
+    x.fillRect(rng.int(0, 15), rng.int(0, 15), 1, 1);
+  }
+  x.globalAlpha = 1;
+  if (rng.chance(0.13)) {
+    const gx = rng.int(4, 10), gy = rng.int(4, 9);
+    x.fillStyle = C.stoneDark;
+    x.globalAlpha = 0.7;
+    x.fillRect(gx, gy, 1, 4);
+    x.fillRect(gx - 1, gy + 1, 3, 1);
+    x.fillRect(gx, gy + 4, 1, 1);
+    x.globalAlpha = 1;
+  }
+
   // occasional partial horizontal seam (ashlar joints, offset per tile)
   if (rng.chance(0.45)) {
     x.fillStyle = C.stoneDark;
@@ -67,6 +92,13 @@ function stoneTile(rng, { top = false, moss = false } = {}) {
     }
     x.fillStyle = C.stoneEdge;
     x.fillRect(0, 0, 16, 1);
+    // damp streaks bleeding down from the lip
+    for (let i = 0; i < 3; i++) {
+      x.fillStyle = C.stoneDark;
+      x.globalAlpha = rng.range(0.25, 0.5);
+      x.fillRect(rng.int(0, 15), 1, 1, rng.int(2, 5));
+    }
+    x.globalAlpha = 1;
   }
   return s;
 }
@@ -88,6 +120,16 @@ function wallTile(rng) {
     x.globalAlpha = rng.range(0.2, 0.5);
     x.fillRect(rng.int(0, 15), rng.int(0, 15), 1, 1);
   }
+  x.globalAlpha = 1;
+  // damp vertical streaks + a faint bevel light on each brick course
+  for (let i = 0; i < 4; i++) {
+    x.fillStyle = C.brickLine;
+    x.globalAlpha = rng.range(0.3, 0.6);
+    x.fillRect(rng.int(1, 14), rng.int(0, 8), 1, rng.int(3, 8));
+  }
+  x.fillStyle = C.stone1;
+  x.globalAlpha = 0.35;
+  for (let ry = 2; ry < 16; ry += 5) x.fillRect(rng.int(0, 6), ry, rng.int(3, 9), 1);
   x.globalAlpha = 1;
   return s;
 }
@@ -560,6 +602,103 @@ function vine(rng) {
   return s;
 }
 
+// Broken column drum lying on the ground (anchor: bottom-centre).
+function fallenColumn(rng) {
+  const w = 36, h = 12;
+  const s = makeCanvas(w, h);
+  const x = getCtx(s);
+  x.fillStyle = C.stone1;
+  x.fillRect(1, 3, w - 2, 8);
+  x.fillStyle = C.stoneEdge;
+  x.fillRect(1, 3, w - 2, 1);
+  x.fillStyle = C.stoneDark;
+  x.fillRect(1, 10, w - 2, 1);
+  // flutes
+  x.fillStyle = C.stoneDark;
+  x.globalAlpha = 0.55;
+  for (let fy = 5; fy <= 9; fy += 2) x.fillRect(3, fy, w - 8, 1);
+  x.globalAlpha = 1;
+  // band + jagged break
+  x.fillStyle = C.stone2;
+  x.fillRect(5, 3, 3, 8);
+  x.fillStyle = C.stoneDark;
+  x.beginPath();
+  x.moveTo(w - 2, 3); x.lineTo(w - 6, 5); x.lineTo(w - 3, 7); x.lineTo(w - 6, 9); x.lineTo(w - 2, 11);
+  x.closePath(); x.fill();
+  // moss cap
+  x.fillStyle = C.moss;
+  x.fillRect(rng.int(8, 16), 2, rng.int(4, 8), 1);
+  return s;
+}
+
+// Scattered bones on the ground (anchor: bottom-centre).
+function bonePile(rng) {
+  const w = 20, h = 8;
+  const s = makeCanvas(w, h);
+  const x = getCtx(s);
+  x.fillStyle = C.boneDark;
+  for (let i = 0; i < 5; i++) {
+    const bx = rng.int(2, w - 6), by = rng.int(4, h - 2);
+    x.fillRect(bx, by, rng.int(3, 5), 1);
+    x.fillRect(bx, by - 1, 1, 1);
+    x.fillRect(bx + 3, by + 1, 1, 1);
+  }
+  x.fillStyle = C.bone;
+  x.globalAlpha = 0.8;
+  x.fillRect(rng.int(4, 10), 2, 5, 1);
+  x.fillRect(rng.int(8, 14), 5, 4, 1);
+  x.globalAlpha = 1;
+  return s;
+}
+
+// Hanging chain (anchor: top-centre). Drawn per-frame with a sway.
+function chain(rng) {
+  const w = 8, h = 36;
+  const s = makeCanvas(w, h);
+  const x = getCtx(s);
+  for (let y = 1; y < h - 3; y += 4) {
+    x.strokeStyle = (y / 4) % 2 ? C.stoneEdge : C.stone1;
+    x.lineWidth = 1.2;
+    x.beginPath();
+    x.ellipse(w / 2, y + 2, 2.4, 2, (y / 4) % 2 ? 0.5 : -0.5, 0, Math.PI * 2);
+    x.stroke();
+  }
+  // hook at the bottom
+  x.strokeStyle = C.stoneEdge;
+  x.beginPath();
+  x.moveTo(w / 2, h - 4);
+  x.quadraticCurveTo(w / 2 + 3, h - 1, w / 2 - 1, h - 1);
+  x.stroke();
+  return s;
+}
+
+// Wall torch (anchor: bottom-centre at the bracket). Flame tip near the top.
+function torch(rng) {
+  const w = 12, h = 24;
+  const s = makeCanvas(w, h);
+  const x = getCtx(s);
+  // bracket
+  x.fillStyle = C.woodDark;
+  x.fillRect(1, h - 4, 6, 3);
+  x.fillStyle = C.stoneDark;
+  x.fillRect(0, h - 6, 3, 6);
+  // handle rising to the cup
+  x.strokeStyle = C.wood;
+  x.lineWidth = 2;
+  x.beginPath();
+  x.moveTo(4, h - 3);
+  x.lineTo(6, 8);
+  x.stroke();
+  // iron cup
+  x.fillStyle = C.woodDark;
+  x.beginPath();
+  x.moveTo(3, 5); x.lineTo(9, 5); x.lineTo(7, 9); x.lineTo(5, 9);
+  x.closePath(); x.fill();
+  x.fillStyle = C.goldDim;
+  x.fillRect(3, 5, 6, 1);
+  return { img: s, tips: [{ x: 6, y: 4 }] };
+}
+
 export function buildDecor(rng) {
   return {
     candle: candleCluster(rng),
@@ -577,6 +716,10 @@ export function buildDecor(rng) {
     effigy: effigy(),
     rubble: [rubble(rng), rubble(rng)],
     vine: vine(rng),
+    fallenColumn: fallenColumn(rng),
+    bonePile: bonePile(rng),
+    chain: chain(rng),
+    torch: torch(rng),
   };
 }
 

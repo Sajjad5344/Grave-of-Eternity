@@ -1,0 +1,643 @@
+// The Penitent — movement, sword combo, crossbow, roll, and the code-drawn
+// character renderer (a hooded, tattered figure with a sword and a crossbow
+// strapped to its back).
+
+import { clamp, damp, lerp, TAU, withAlpha } from '../core/gfx.js';
+import * as K from '../core/constants.js';
+import { C } from '../core/theme.js';
+import { Bolt } from './bolt.js';
+
+const IDLE_SWORD = 2.35;
+
+export class Player {
+  constructor(game) {
+    this.g = game;
+    this.w = 9;
+    this.h = 24;
+    this.maxhp = K.MAX_HP;
+    this.maxst = K.MAX_ST;
+    this.reset(game.level.spawnPx.x, game.level.spawnPx.y);
+  }
+
+  reset(x, y) {
+    this.x = x; this.y = y;
+    this.vx = 0; this.vy = 0;
+    this.facing = 1;
+    this.onGround = false;
+    this.groundTile = 1;
+    this.coyote = 0;
+    this.jbuf = 0;
+    this.dropT = 0;
+    this.action = null;           // null | 'roll' | 'attack'
+    this.rollT = 0; this.rollDir = 1; this.rollCd = 0;
+    this.attackT = 0; this.combo = 0; this.queued = false; this.didSwing = false;
+    this.bowCd = 0; this.bowPose = 0;
+    this.ifr = 0;
+    this.hp = this.maxhp; this.st = this.maxst;
+    this.stDelay = 0;
+    this.walkCycle = 0;
+    this.stepT = 0;
+    this.animState = 'idle';
+    this.aimAng = 0;
+    this.flash = 0;
+    this.dead = false;
+    this.landDip = 0;
+    this.swingId = 0;
+  }
+
+  get mx() { return this.x; }
+  get my() { return this.y - 14; } // torso height, used for fx / aim
+
+  // ------------------------------------------------------------- update ---
+
+  update(dt) {
+    const g = this.g, input = g.input, lvl = g.level;
+    if (this.dead) {
+      this.vy = Math.min(this.vy + K.GRAV * dt, K.MAX_FALL);
+      this.moveAndCollide(dt);
+      return;
+    }
+
+    this.t = (this.t || 0) + dt;
+    this.coyote -= dt; this.jbuf -= dt; this.rollCd -= dt;
+    this.bowCd -= dt; this.bowPose -= dt; this.ifr -= dt; this.dropT -= dt;
+    this.stDelay -= dt; this.flash -= dt;
+
+    const ax = input.axis();
+    const sprint = input.isDown('sprint');
+
+    // ---------------- action state machines
+    if (this.action === 'roll') {
+      this.rollT -= dt;
+      const k = Math.max(0, this.rollT / K.ROLL_TIME);
+      this.vx = this.rollDir * K.ROLL_SPEED * (0.5 + 0.5 * k);
+      this.vy = Math.min(this.vy + K.GRAV * dt, K.MAX_FALL);
+      if (Math.random() < 0.5) {
+        g.particles.add({
+          x: this.x - this.rollDir * 4, y: this.y - 2,
+          vx: -this.rollDir * 14 + (Math.random() - 0.5) * 12, vy: -8 - Math.random() * 10,
+          g: 60, drag: 2, life: 0.5, size: 1.6, color: '#3a4058', alpha: 0.5,
+        });
+      }
+      if (this.rollT <= 0) { this.action = null; this.rollCd = K.ROLL_COOLDOWN; }
+    } else if (this.action === 'attack') {
+      this.attackT += dt;
+      const c = K.COMBO[this.combo];
+      if (this.attackT < c.windup + c.active) {
+        this.vx = this.facing * c.lunge * (1 - this.attackT / (c.windup + c.active));
+      } else {
+        this.vx = damp(this.vx, 0, 14, dt);
+      }
+      this.vy = Math.min(this.vy + K.GRAV * dt, K.MAX_FALL);
+
+      if (!this.didSwing && this.attackT >= c.windup) {
+        this.didSwing = true;
+        g.spawnSlash(this, c);
+        g.camera.shake(c.shake);
+      }
+      if (this.queued && this.attackT >= c.windup + c.active + c.recover * 0.45) {
+        this.startAttack(this.combo + 1);
+      } else if (this.attackT >= c.windup + c.active + c.recover) {
+        this.action = null;
+        this.combo = 0;
+        this.queued = false;
+      }
+    } else {
+      const max = sprint ? K.SPRINT_SPEED : K.WALK_SPEED;
+      if (ax !== 0) {
+        const acc = this.onGround ? K.GROUND_ACCEL : K.AIR_ACCEL;
+        this.vx += ax * acc * dt;
+        if (this.onGround) {
+          this.vx = clamp(this.vx, -max, max);
+        } else if (Math.abs(this.vx) > K.SPRINT_SPEED) {
+          this.vx = clamp(this.vx, -K.SPRINT_SPEED, K.SPRINT_SPEED);
+        }
+        this.facing = ax;
+      } else if (this.onGround) {
+        this.vx = damp(this.vx, 0, 18, dt);
+        if (Math.abs(this.vx) < 2) this.vx = 0;
+      } else {
+        this.vx = damp(this.vx, 0, 0.5, dt);
+      }
+      this.vy = Math.min(this.vy + K.GRAV * dt, K.MAX_FALL);
+    }
+
+    // ---------------- triggers
+    if (input.pressed('jump')) this.jbuf = K.JUMP_BUFFER;
+
+    if (this.jbuf > 0 && this.action !== 'roll') {
+      if (input.isDown('down') && this.onGround && this.groundTile === 2) {
+        this.dropT = 0.2;
+        this.y += 2.5;
+        this.onGround = false;
+        this.coyote = 0;
+        this.jbuf = 0;
+      } else if (this.onGround || this.coyote > 0) {
+        this.vy = -K.JUMP_VEL;
+        this.onGround = false;
+        this.coyote = 0;
+        this.jbuf = 0;
+        g.audio.jump();
+        g.particles.burst(this.x, this.y, 6, {
+          angle: -Math.PI / 2, spread: 1.6, speed: 22, life: 0.45,
+          size: 1.5, color: '#39405c', g: 60,
+        });
+      }
+    }
+
+    if (input.pressed('roll') && !this.action && this.onGround && this.rollCd <= 0 && this.st >= K.ROLL_COST) {
+      this.action = 'roll';
+      this.rollT = K.ROLL_TIME;
+      this.rollDir = ax !== 0 ? ax : this.facing;
+      this.facing = this.rollDir;
+      this.st -= K.ROLL_COST;
+      this.stDelay = K.ST_REGEN_DELAY;
+      this.ifr = Math.max(this.ifr, K.ROLL_IFRAMES);
+      g.audio.roll();
+      g.camera.shake(0.07);
+    }
+
+    const atkPressed = input.pressed('attack') || input.mousePressed('left');
+    if (atkPressed && this.st >= K.ATTACK_COST) {
+      if (this.action === 'attack') {
+        const c = K.COMBO[this.combo];
+        if (this.attackT > c.windup + c.active * 0.4 && this.combo < K.COMBO.length - 1) this.queued = true;
+      } else {
+        this.startAttack(0);
+      }
+    }
+
+    const bowPressed = input.pressed('bow') || input.mousePressed('right');
+    if (bowPressed && this.bowCd <= 0 && this.st >= K.BOW_COST && this.action !== 'roll') {
+      this.fireBolt();
+    }
+
+    // ---------------- integrate & collide
+    const wasGround = this.onGround;
+    const fallV = this.vy;
+    this.moveAndCollide(dt);
+
+    if (!wasGround && this.onGround) {
+      const hard = fallV > 240;
+      g.particles.burst(this.x, this.y, hard ? 12 : 6, {
+        angle: -Math.PI / 2, spread: 2.2, speed: hard ? 34 : 20, life: 0.5,
+        size: 1.6, color: '#39405c', g: 80,
+      });
+      if (hard) {
+        g.audio.land();
+        g.camera.shake(0.12);
+        this.landDip = 0.12;
+      }
+    }
+    if (this.onGround) this.coyote = K.COYOTE_TIME;
+
+    // ---------------- stamina
+    if (this.stDelay <= 0 && this.action !== 'attack' && this.action !== 'roll') {
+      this.st = Math.min(this.maxst, this.st + K.ST_REGEN * dt);
+    }
+
+    // ---------------- ambience / steps
+    if (this.onGround && Math.abs(this.vx) > 20) {
+      this.walkCycle += Math.abs(this.vx) * dt * 0.085;
+      this.stepT -= dt;
+      if (this.stepT <= 0) {
+        this.stepT = 0.26;
+        g.audio.step();
+        g.particles.add({
+          x: this.x - this.facing * 3, y: this.y - 1,
+          vx: -this.facing * 6, vy: -6, g: 40, drag: 2,
+          life: 0.4, size: 1.2, color: '#2c3350', alpha: 0.5,
+        });
+      }
+    } else {
+      this.walkCycle = damp(this.walkCycle, Math.round(this.walkCycle / Math.PI) * Math.PI, 8, dt);
+    }
+    this.landDip = Math.max(0, this.landDip - dt);
+
+    // ---------------- animation state
+    if (this.action === 'roll') this.animState = 'roll';
+    else if (this.action === 'attack') this.animState = 'attack';
+    else if (!this.onGround) this.animState = this.vy < 0 ? 'jump' : 'fall';
+    else if (Math.abs(this.vx) > 12) this.animState = (sprint && Math.abs(this.vx) > K.WALK_SPEED + 10) ? 'sprint' : 'walk';
+    else this.animState = 'idle';
+  }
+
+  startAttack(i) {
+    const g = this.g;
+    this.swingId++;
+    this.action = 'attack';
+    this.combo = i;
+    this.attackT = 0;
+    this.queued = false;
+    this.didSwing = false;
+    this.st -= K.ATTACK_COST;
+    this.stDelay = K.ST_REGEN_DELAY;
+    const ax = g.input.axis();
+    if (ax !== 0) this.facing = ax;
+    g.audio.swing(i);
+  }
+
+  fireBolt() {
+    const g = this.g;
+    const mw = g.mouseWorld();
+    let ang = Math.atan2(mw.y - this.my, mw.x - this.x);
+    if (Math.abs(mw.x - this.x) < 3) ang = this.facing > 0 ? 0 : Math.PI;
+    this.facing = mw.x < this.x ? -1 : 1;
+    this.aimAng = ang;
+    const bx = this.x + Math.cos(ang) * 11;
+    const by = this.my + Math.sin(ang) * 11;
+    g.bolts.push(new Bolt(bx, by, Math.cos(ang) * K.BOLT_SPEED, Math.sin(ang) * K.BOLT_SPEED));
+    this.bowCd = K.BOW_COOLDOWN;
+    this.bowPose = 0.3;
+    this.st -= K.BOW_COST;
+    this.stDelay = K.ST_REGEN_DELAY;
+    g.audio.bow();
+    g.camera.shake(0.05);
+  }
+
+  damage(n, dir) {
+    if (this.ifr > 0 || this.dead) return;
+    this.hp -= n;
+    this.ifr = 0.8;
+    this.flash = 0.2;
+    this.vx = dir * 120;
+    this.vy = -120;
+    this.action = null;
+    this.g.audio.hurt();
+    this.g.camera.shake(0.3);
+    if (this.hp <= 0) {
+      this.hp = 0;
+      this.dead = true;
+      this.g.onPlayerDeath();
+    }
+  }
+
+  // ----------------------------------------------------------- physics ---
+
+  moveAndCollide(dt) {
+    const lvl = this.g.level;
+    // X axis
+    this.x += this.vx * dt;
+    this.collide(true);
+    // Y axis
+    const prevBottom = this.y;
+    this.y += this.vy * dt;
+    this.onGround = false;
+    const gt = this.groundTile;
+    this.groundTile = 0;
+    this.collide(false, prevBottom);
+    if (this.onGround) this.groundTile = gt || 1;
+  }
+
+  // Step up onto a ledge at most one tile above the feet (stairs feel).
+  tryStepUp(tileTop) {
+    if (!this.onGround || this.vy < 0) return false;
+    const lift = this.y - tileTop;
+    if (lift <= 0 || lift > 16.5) return false;
+    const lvl = this.g.level;
+    const x0 = Math.floor((this.x - this.w / 2) / 16);
+    const x1 = Math.floor((this.x + this.w / 2) / 16);
+    const y0 = Math.floor((tileTop - this.h) / 16);
+    const y1 = Math.floor((tileTop - 0.01) / 16);
+    for (let ty = y0; ty <= y1; ty++) {
+      for (let tx = x0; tx <= x1; tx++) {
+        if (lvl.get(tx, ty) === 1) return false;
+      }
+    }
+    this.y = tileTop;
+    return true;
+  }
+
+  collide(isX, prevBottom) {
+    const lvl = this.g.level;
+    const w = this.w, h = this.h;
+    const x0 = Math.floor((this.x - w / 2) / 16);
+    const x1 = Math.floor((this.x + w / 2 - 0.01) / 16);
+    const y0 = Math.floor((this.y - h) / 16);
+    const y1 = Math.floor((this.y - 0.01) / 16);
+
+    for (let ty = y0; ty <= y1; ty++) {
+      for (let tx = x0; tx <= x1; tx++) {
+        const v = lvl.get(tx, ty);
+        const tileTop = ty * 16;
+        if (v === 1) {
+          if (isX) {
+            if (this.vx > 0 && this.x + w / 2 > tx * 16 && this.x < tx * 16) {
+              if (!this.tryStepUp(tileTop)) {
+                this.x = tx * 16 - w / 2;
+                this.vx = 0;
+              }
+            } else if (this.vx < 0 && this.x - w / 2 < tx * 16 + 16 && this.x > tx * 16 + 16) {
+              if (!this.tryStepUp(tileTop)) {
+                this.x = tx * 16 + 16 + w / 2;
+                this.vx = 0;
+              }
+            }
+          } else {
+            if (this.vy >= 0 && prevBottom <= tileTop + 8 && this.y > tileTop && this.y - h < tileTop) {
+              this.y = tileTop;
+              this.vy = 0;
+              this.onGround = true;
+            } else if (this.vy < 0 && this.y - h < tileTop + 16 && prevBottom - h >= tileTop + 16) {
+              this.y = tileTop + 16 + h;
+              this.vy = 0;
+            }
+          }
+        } else if (v === 2 && !isX && this.dropT <= 0) {
+          // one-way platform: land only when falling onto its top edge
+          if (this.vy >= 0 && prevBottom <= tileTop + 0.6 && this.y >= tileTop && this.y - h < tileTop + 8) {
+            this.y = tileTop;
+            this.vy = 0;
+            this.onGround = true;
+            this.groundTile = 2;
+          }
+        }
+      }
+    }
+  }
+
+  // ------------------------------------------------------------- draw -----
+
+  draw(ctx, time) {
+    const x = ctx;
+    const p = this;
+
+    // shadow
+    x.fillStyle = 'rgba(0,0,0,0.4)';
+    x.beginPath();
+    x.ellipse(p.x, p.y + 1.5, 8, 2.2, 0, 0, TAU);
+    x.fill();
+
+    x.save();
+    x.translate(Math.round(p.x), Math.round(p.y));
+
+    if (this.action === 'roll') {
+      this.drawRoll(x, time);
+      x.restore();
+      return;
+    }
+
+    x.scale(p.facing, 1);
+
+    const st = this.animState;
+    const walking = st === 'walk' || st === 'sprint';
+    const ph = this.walkCycle;
+    const bob = walking ? -Math.abs(Math.sin(ph)) * 1.1 : Math.sin(time * 2.1) * 0.45;
+    const dip = this.landDip > 0 ? 1.5 : 0;
+    const flash = this.flash > 0 && Math.floor(time * 30) % 2 === 0;
+    const robeMain = flash ? '#e8e4da' : C.robe1;
+    const robeDark = flash ? '#cfcaba' : C.robe0;
+    const robeLite = flash ? '#ffffff' : C.robe2;
+
+    const legSwing = walking ? Math.sin(ph) * 1.4 : 0;
+    const airbone = !this.onGround && this.action === null;
+
+    // ---- crossbow strapped on the back (hidden while aiming)
+    if (this.bowPose <= 0) {
+      x.save();
+      x.translate(-3, -17 + bob * 0.3);
+      x.rotate(-0.95);
+      x.scale(0.85, 0.85);
+      this.drawCrossbow(x);
+      x.restore();
+    }
+
+    // ---- cape
+    const capeTx = -7.5 - clamp(Math.abs(this.vx) * 0.02, 0, 3.5) + Math.sin(time * 3.1) * 1.1;
+    const capeTy = -2.5 + clamp(this.vy * 0.012, -2.5, 2);
+    x.fillStyle = flash ? '#e8e4da' : C.cape;
+    x.beginPath();
+    x.moveTo(-1, -20 + bob);
+    x.lineTo(-4.5, -19 + bob);
+    x.lineTo(capeTx, capeTy);
+    x.lineTo(capeTx + 2.5, capeTy + 1.5);
+    x.lineTo(-1.5, -7);
+    x.closePath();
+    x.fill();
+    x.fillStyle = flash ? '#cfcaba' : C.capeDark;
+    x.beginPath();
+    x.moveTo(-4.5, -19 + bob);
+    x.lineTo(capeTx, capeTy);
+    x.lineTo(capeTx + 1.5, capeTy + 1);
+    x.lineTo(-3, -10);
+    x.closePath();
+    x.fill();
+
+    // ---- robe
+    x.fillStyle = robeMain;
+    x.beginPath();
+    x.moveTo(-4, -20 + bob);
+    x.lineTo(4, -20 + bob);
+    x.lineTo(5, -13 + bob * 0.5);
+    x.lineTo(6, -6);
+    x.lineTo(7, -2);
+    x.lineTo(5, -0.5 + dip);
+    x.lineTo(3, -1.5);
+    x.lineTo(1, -0.5 + dip);
+    x.lineTo(-1, -1.5);
+    x.lineTo(-3, -0.5 + dip);
+    x.lineTo(-5, -1.5);
+    x.lineTo(-6.5, -2);
+    x.closePath();
+    x.fill();
+    // shaded side
+    x.fillStyle = robeDark;
+    x.beginPath();
+    x.moveTo(1, -20 + bob);
+    x.lineTo(4, -20 + bob);
+    x.lineTo(5, -13 + bob * 0.5);
+    x.lineTo(6, -6);
+    x.lineTo(7, -2);
+    x.lineTo(4, -1);
+    x.lineTo(2.5, -7);
+    x.lineTo(1.5, -14);
+    x.closePath();
+    x.fill();
+    // folds
+    x.fillStyle = robeDark;
+    x.globalAlpha = 0.55;
+    x.fillRect(-2.5, -16, 1, 11);
+    x.fillRect(1.5, -15, 1, 9);
+    x.globalAlpha = 1;
+
+    // ---- belt + buckle
+    x.fillStyle = '#3a2c1e';
+    x.fillRect(-4.5, -11 + bob * 0.5, 9, 1.6);
+    x.fillStyle = C.gold;
+    x.fillRect(1.5, -11 + bob * 0.5, 2, 1.6);
+
+    // ---- chest
+    x.fillStyle = robeLite;
+    x.beginPath();
+    x.ellipse(0, -21 + bob, 5, 2.6, 0, 0, TAU);
+    x.fill();
+    x.fillRect(-4, -23 + bob, 8, 3);
+    // emblem
+    x.fillStyle = C.gold;
+    x.globalAlpha = 0.85;
+    x.fillRect(0, -19.5 + bob, 1, 3);
+    x.fillRect(-1, -18.5 + bob, 3, 1);
+    x.globalAlpha = 1;
+
+    // ---- boots
+    x.fillStyle = flash ? '#e8e4da' : C.boot;
+    if (airbone) {
+      x.fillRect(-3, -4.5, 3, 3);
+      x.fillRect(0.5, -4.5, 3, 3);
+    } else {
+      const liftL = walking ? Math.max(0, Math.sin(ph)) * 1.2 : 0;
+      const liftR = walking ? Math.max(0, -Math.sin(ph)) * 1.2 : 0;
+      x.fillRect(-3 + legSwing, -3 - liftL, 3, 3);
+      x.fillRect(0.5 - legSwing, -3 - liftR, 3, 3);
+    }
+
+    // ---- hood + face
+    const headBob = bob + (walking ? Math.abs(Math.sin(ph)) * 0.4 : 0);
+    x.fillStyle = robeLite;
+    x.beginPath();
+    x.moveTo(-4, -22 + headBob);
+    x.lineTo(4, -22 + headBob);
+    x.lineTo(3, -27 + headBob);
+    x.lineTo(1, -31 + headBob);
+    x.lineTo(-1, -28 + headBob);
+    x.lineTo(-3, -26 + headBob);
+    x.closePath();
+    x.fill();
+    // hood rim light
+    x.fillStyle = flash ? '#fff' : C.stoneEdge;
+    x.globalAlpha = 0.7;
+    x.fillRect(-4, -22 + headBob, 8, 0.8);
+    x.globalAlpha = 1;
+    // void face
+    x.fillStyle = '#04050a';
+    x.beginPath();
+    x.moveTo(0, -22 + headBob);
+    x.lineTo(3.5, -22 + headBob);
+    x.lineTo(2.6, -26 + headBob);
+    x.lineTo(0, -27 + headBob);
+    x.closePath();
+    x.fill();
+    // eye
+    x.fillStyle = C.eye;
+    x.fillRect(1.6, -24.4 + headBob, 1.3, 1);
+
+    // ---- sword arm
+    const c = this.action === 'attack' ? K.COMBO[this.combo] : null;
+    let theta = IDLE_SWORD;
+    if (this.action === 'attack' && c) {
+      const t = this.attackT;
+      if (t < c.windup) {
+        theta = lerp(IDLE_SWORD, c.a0, easeOut(t / c.windup));
+      } else if (t < c.windup + c.active) {
+        theta = lerp(c.a0, c.a1, easeOut((t - c.windup) / c.active));
+      } else {
+        theta = lerp(c.a1, IDLE_SWORD, easeOut((t - c.windup - c.active) / c.recover));
+      }
+    } else if (!this.onGround) {
+      theta = 1.85;
+    } else if (walking) {
+      theta = IDLE_SWORD + Math.sin(ph) * 0.14;
+    }
+
+    const handX = 4.5, handY = -12 + bob;
+    x.strokeStyle = robeLite;
+    x.lineWidth = 2.2;
+    x.beginPath();
+    x.moveTo(3, -19 + bob);
+    x.lineTo(handX, handY);
+    x.stroke();
+
+    if (this.bowPose <= 0) {
+    x.save();
+    x.translate(handX, handY);
+    x.rotate(theta);
+    // blade
+    x.fillStyle = flash ? '#fff' : C.steel1;
+    x.fillRect(0, -1, 15, 2);
+    x.fillStyle = flash ? '#fff' : C.steelEdge;
+    x.fillRect(0, -1, 15, 0.7);
+    x.fillStyle = flash ? '#eee' : C.steel0;
+    x.fillRect(0, 0.6, 15, 0.5);
+    // guard + grip
+    x.fillStyle = C.gold;
+    x.fillRect(-1.2, -2.6, 1.8, 5.2);
+    x.fillStyle = C.woodDark;
+    x.fillRect(-4, -1, 3, 2);
+    x.fillStyle = C.gold;
+    x.fillRect(-4.6, -1.4, 1, 2.8);
+    x.restore();
+    }
+
+    // ---- aiming crossbow
+    if (this.bowPose > 0) {
+      const local = p.facing === 1 ? this.aimAng : Math.PI - this.aimAng;
+      x.strokeStyle = robeLite;
+      x.lineWidth = 2;
+      x.beginPath();
+      x.moveTo(2, -19 + bob); x.lineTo(5, -17.5);
+      x.moveTo(2, -16 + bob); x.lineTo(4, -16.5);
+      x.stroke();
+      x.save();
+      x.translate(5, -16.5);
+      x.rotate(local);
+      x.scale(1.25, 1.25);
+      this.drawCrossbow(x);
+      x.restore();
+    }
+
+    x.restore();
+  }
+
+  drawCrossbow(x) {
+    // wooden stock (long, warm brown reads against the dark robe)
+    x.fillStyle = C.woodLight;
+    x.fillRect(-3, -1.4, 13, 2.8);
+    x.fillStyle = C.woodDark;
+    x.fillRect(-3, 0.6, 13, 0.9);
+    // steel prod: dark limbs with a bright edge so the T shape reads
+    x.strokeStyle = '#66738a';
+    x.lineWidth = 2.2;
+    x.beginPath();
+    x.moveTo(8, 0);
+    x.lineTo(5, -4.5);
+    x.moveTo(8, 0);
+    x.lineTo(5, 4.5);
+    x.stroke();
+    // string
+    x.strokeStyle = 'rgba(216,205,176,0.85)';
+    x.lineWidth = 0.8;
+    x.beginPath();
+    x.moveTo(5, -4.5);
+    x.lineTo(5, 4.5);
+    x.stroke();
+    // loaded bolt
+    x.fillStyle = C.steelEdge;
+    x.fillRect(-1, -0.5, 8, 1);
+  }
+
+  drawRoll(x, time) {
+    const pr = 1 - this.rollT / K.ROLL_TIME;
+    x.save();
+    x.scale(this.facing, 1);
+    x.rotate(pr * TAU);
+    x.fillStyle = C.robe2;
+    x.beginPath();
+    x.arc(0, -7, 7, 0, TAU);
+    x.fill();
+    x.fillStyle = C.robe2;
+    x.beginPath();
+    x.moveTo(-2, -12);
+    x.lineTo(3, -12);
+    x.lineTo(0.5, -18);
+    x.closePath();
+    x.fill();
+    x.strokeStyle = C.robeTrim;
+    x.lineWidth = 1;
+    x.beginPath();
+    x.arc(0, -7, 4.5, 0.4, 2.6);
+    x.stroke();
+    x.restore();
+  }
+}
+
+function easeOut(t) { t = clamp(t, 0, 1); return 1 - (1 - t) * (1 - t); }

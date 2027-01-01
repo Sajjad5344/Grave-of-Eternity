@@ -1,0 +1,13 @@
+{
+  "name": "grave-of-eternity",
+  "version": "0.1.0",
+  "description": "Grave of Eternity — a dark 2D soulslike framework (Blasphemous-inspired)",
+  "type": "module",
+  "scripts": {
+    "serve": "python3 -m http.server 8080 --bind 0.0.0.0",
+    "shot": "node tools/headless.js"
+  },
+  "devDependencies": {
+    "@napi-rs/canvas": "^0.1.65"
+  }
+}

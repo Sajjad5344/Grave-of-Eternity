@@ -20,6 +20,7 @@ const DEFAULT_BIND = {
   roll: ['KeyC'],
   attack: ['KeyJ', 'MouseLeft'],
   bow: ['KeyK', 'MouseRight'],
+  special: ['ControlLeft', 'ControlRight'],
   interact: ['KeyE'],
   respawn: ['KeyR'],
   mute: ['KeyM'],
@@ -35,7 +36,7 @@ export const BIND = Object.fromEntries(
 
 export const BINDABLE_ACTIONS = [
   'left', 'right', 'up', 'down',
-  'jump', 'sprint', 'roll', 'attack', 'bow',
+  'jump', 'sprint', 'roll', 'attack', 'bow', 'special',
   'interact', 'respawn', 'mute', 'help', 'pause', 'settings', 'confirm',
 ];
 
@@ -49,6 +50,7 @@ export const ACTION_LABELS = {
   roll: 'Roll',
   attack: 'Sword',
   bow: 'Bow (hold)',
+  special: 'Spin attack',
   interact: 'Interact',
   respawn: 'Rise again',
   mute: 'Mute',

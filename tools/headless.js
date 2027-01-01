@@ -57,7 +57,7 @@ stepN(30);
 
 // --- sword combo
 key('KeyJ');
-stepN(7);
+stepN(12);
 shot('06-attack1');
 stepN(6);
 key('KeyJ');
@@ -134,7 +134,7 @@ stepN(30);
   stepN(9);
   game.input.keyDown('KeyS');
   key('KeyJ');
-  stepN(7);
+  stepN(18);
   shot('18-air-down');
   game.input.keyUp('KeyS');
   stepN(45);
@@ -146,7 +146,7 @@ stepN(30);
   stepN(9);
   game.input.keyDown('KeyW');
   key('KeyJ');
-  stepN(7);
+  stepN(18);
   shot('19-air-up');
   game.input.keyUp('KeyW');
   stepN(45);
@@ -165,6 +165,21 @@ stepN(30);
   shot('20-candle-break');
   stepN(30);
 }
+
+// --- heavy charge + spin specials
+game.input.keyDown('KeyJ');
+stepN(40);
+shot('25-charge');
+game.input.keyUp('KeyJ');
+stepN(18);
+shot('26-heavy');
+stepN(60);
+game.input.keyDown('ControlLeft');
+key('KeyJ');
+stepN(24);
+shot('27-spin');
+game.input.keyUp('ControlLeft');
+stepN(60);
 
 // --- pause + settings menus
 key('Escape');

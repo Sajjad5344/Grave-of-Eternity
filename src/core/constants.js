@@ -36,6 +36,17 @@ export const COMBO = [
   { windup: 0.14, active: 0.12, recover: 0.24, lunge: 90, a0: -1.55, a1: 1.25, r: 19, shake: 0.26 },
 ];
 
+// Special moves (heavier stamina than a light swing):
+// - Heavy: hold attack to charge, release for a powerful overhead chop.
+export const HEAVY_COST = 30;
+export const HEAVY_CHARGE_TIME = 0.55; // hold time for a full charge
+export const HEAVY = { windup: 0.26, active: 0.14, recover: 0.34, r: 23, shake: 0.34 };
+// - Spin: Ctrl (special binding) + attack — a full 360° whirl hitting all round.
+export const SPIN_COST = 28;
+export const SPIN = { windup: 0.16, active: 0.34, recover: 0.30, r: 21, shake: 0.22 };
+// Extra windup while the blade is being drawn from its scabbard (first swing).
+export const SWORD_DRAW_TIME = 0.17;
+
 // Bow & arrows (finite ammo, refilled at shrines). The loose speed follows
 // the draw closely: a quick tap lobs a weak, short arrow, while a full draw
 // sends the arrow flying — with a trajectory preview while drawing.

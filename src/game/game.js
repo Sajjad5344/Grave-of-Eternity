@@ -99,10 +99,13 @@ export class Game {
 
   spawnSlash(player) {
     const an = player.attackAngles();
+    const spec = typeof player.attackSpec === 'function' ? player.attackSpec() : null;
     this.slashes.push({
       x: player.x, y: player.my, dir: player.facing,
-      a0: an.a0, a1: an.a1, r: an.r, t: 0, dur: 0.17,
+      a0: an.a0, a1: an.a1, r: an.r, t: 0,
+      dur: spec ? spec.active + 0.06 : 0.17,
       atkDir: player.atkDir,
+      kind: player.atkKind || 'light',
     });
   }
 
@@ -133,7 +136,7 @@ export class Game {
   }
 
   onEffigyHit(e, kind, dir) {
-    const chips = kind === 'bow' ? 8 : 12;
+    const chips = kind === 'bow' ? 8 : kind === 'heavy' ? 20 : kind === 'spin' ? 15 : 12;
     this.particles.burst(e.x, e.y - 16, chips, {
       speed: 40, life: 0.7, size: 1.6, color: '#6a4c2e', g: 220, spread: TAU,
     });
@@ -141,7 +144,7 @@ export class Game {
       speed: 60, life: 0.3, size: 1.2, color: '#d8cdb0', g: 100, spread: TAU, glow: true,
     });
     this.audio.knock();
-    this.camera.shake(0.09);
+    this.camera.shake(kind === 'heavy' ? 0.22 : kind === 'spin' ? 0.14 : 0.09);
   }
 
   onPlayerDeath() {
@@ -179,6 +182,11 @@ export class Game {
 
   endRest() {
     this.player.sitting = false;
+    this.player.swordDrawn = 0;
+    this.player.sheathing = false;
+    this.player.atkHeld = false;
+    this.player.atkCharge = 0;
+    this.player.atkCharged = false;
     this.resting = null;
   }
 
@@ -508,10 +516,11 @@ export class Game {
         if (Math.hypot(dx, dy) > an.r + 10) continue;
         let ang = Math.atan2(dy, dx);
         if (p.facing === -1) ang = Math.PI - ang;
-        if (angleInSweep(ang, an.a0, an.a1)) {
+        if (p.atkKind === 'spin' || angleInSweep(ang, an.a0, an.a1)) {
           e.lastSwing = p.swingId;
-          e.hit(p.facing);
-          this.onEffigyHit(e, 'sword', p.facing);
+          const power = p.atkKind === 'heavy' ? 2.3 : p.atkKind === 'spin' ? 1.6 : 1;
+          e.hit(Math.sign(dx) || p.facing, power);
+          this.onEffigyHit(e, p.atkKind || 'light', p.facing);
         }
       }
       for (const it of this.level.decor) {
@@ -521,7 +530,7 @@ export class Game {
         if (Math.hypot(dx, dy) > an.r + 12) continue;
         let ang = Math.atan2(dy, dx);
         if (p.facing === -1) ang = Math.PI - ang;
-        if (angleInSweep(ang, an.a0, an.a1)) this.breakDecor(it);
+        if (p.atkKind === 'spin' || angleInSweep(ang, an.a0, an.a1)) this.breakDecor(it);
       }
     }
 
@@ -666,7 +675,13 @@ export class Game {
       x.save();
       x.translate(s.x, s.y);
       x.scale(s.dir, 1);
-      if (s.atkDir === 'up' || s.atkDir === 'down') {
+      if (s.kind === 'spin') {
+        x.globalAlpha = (1 - k) * 0.05;
+        x.fillStyle = '#bcd4ff';
+        x.beginPath();
+        x.arc(0, 0, s.r + 2, 0, TAU);
+        x.fill();
+      } else if (s.atkDir === 'up' || s.atkDir === 'down') {
         x.globalAlpha = (1 - k) * 0.13;
         x.fillStyle = s.atkDir === 'up' ? '#bcd4ff' : '#ffd9a8';
         x.beginPath();
@@ -676,16 +691,19 @@ export class Game {
         x.fill();
       }
       x.globalAlpha = (1 - k) * 0.85;
-      x.strokeStyle = '#e8f0f2';
+      // Spin slashes leave a trailing motion-blur arc instead of a full ring.
+      const arcStart = s.kind === 'spin' ? cur - sweep * 0.62 : s.a0;
+      const arcEnd = s.kind === 'spin' ? cur : s.a1;
+      x.strokeStyle = s.kind === 'heavy' ? '#ffd98a' : '#e8f0f2';
       x.lineWidth = 4.5 * (1 - k * 0.4);
       x.beginPath();
-      x.arc(0, 0, s.r, s.a0, s.a1, anti);
+      x.arc(0, 0, s.r, arcStart, arcEnd, anti);
       x.stroke();
       x.globalAlpha = (1 - k) * 0.45;
       x.strokeStyle = '#8fa3b8';
       x.lineWidth = 2;
       x.beginPath();
-      x.arc(0, 0, s.r - 3.5, s.a0, s.a1, anti);
+      x.arc(0, 0, s.r - 3.5, arcStart, arcEnd, anti);
       x.stroke();
       // bright leading edge at the blade tip
       const leadBack = cur - Math.sign(sweep) * 0.55;

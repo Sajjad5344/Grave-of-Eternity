@@ -32,6 +32,13 @@ export class Player {
     this.rollT = 0; this.rollDir = 1; this.rollCd = 0;
     this.airDashUsed = false;     // one air roll/dash until landing
     this.attackT = 0; this.combo = 0; this.queued = false; this.didSwing = false;
+    this.atkKind = 'light'; // 'light' | 'heavy' | 'spin'
+    this.atkHeld = false; this.atkCharge = 0; this.atkCharged = false;
+    this.atkDrawSoundPlayed = false;
+    this.swordDrawn = 0;        // 0 = sheathed on back, 1 = in hand
+    this.sheathing = false;
+    this.attackSwordFrom = 0;   // drawn amount when current swing began
+    this.swordDrewFx = false;
     this.bowCd = 0; this.bowPose = 0;
     this.arrows = K.ARROW_MAX;
     this.drawing = false; this.drawCharge = 0;
@@ -72,6 +79,20 @@ export class Player {
     const ax = input.axis();
     const sprint = input.isDown('sprint');
 
+    // Sheathing after a swing ends (blade slides home over ~0.22s), and
+    // drawing the sword while an attack is being charged.
+    if (this.sheathing && this.action !== 'attack') {
+      this.swordDrawn = Math.max(0, this.swordDrawn - dt / 0.22);
+      if (this.swordDrawn <= 0) this.sheathing = false;
+    }
+    if (this.atkHeld && this.swordDrawn < 1) {
+      this.swordDrawn = Math.min(1, this.swordDrawn + dt / 0.18);
+      if (this.swordDrawn > 0.03 && !this.atkDrawSoundPlayed) {
+        this.atkDrawSoundPlayed = true;
+        g.audio.drawSword();
+      }
+    }
+
     // ---------------- action state machines
     if (this.action === 'roll') {
       this.rollT -= dt;
@@ -91,30 +112,57 @@ export class Player {
       if (this.rollT <= 0) { this.action = null; this.rollCd = K.ROLL_COOLDOWN; }
     } else if (this.action === 'attack') {
       this.attackT += dt;
-      const c = K.COMBO[this.combo];
-      // No forward step on a swing: the Penitent stays planted (any prior
-      // momentum is damped out) so hits never drag the player forward.
-      this.vx = damp(this.vx, 0, 16, dt);
-      if (Math.abs(this.vx) < 1) this.vx = 0;
+      const c = this.attackSpec();
+      const w = this.attackWindup();
+      // Blade slides out of the scabbard during an extended first windup.
+      if (this.combo === 0 && this.attackSwordFrom < 1) {
+        const dp = clamp(this.attackT / Math.max(0.01, w * 0.72), 0, 1);
+        this.swordDrawn = lerp(this.attackSwordFrom, 1, easeOut(dp));
+        if (this.swordDrawn >= 0.55 && !this.swordDrewFx) {
+          this.swordDrewFx = true;
+          g.particles.burst(this.x + this.facing * 2, this.y - 19, 6, {
+            speed: 26, life: 0.35, size: 1.1, color: '#ffd98a', g: 60, spread: TAU, glow: true,
+          });
+        }
+      } else {
+        this.swordDrawn = 1;
+      }
+      // Movement continues while swinging if a direction is held (capped,
+      // slower for heavy/spin); with no input the Penitent plants his feet
+      // instead of lunging forward.
+      const moveCap = (sprint ? K.SPRINT_SPEED : K.WALK_SPEED) *
+        (this.atkKind === 'heavy' ? 0.45 : this.atkKind === 'spin' ? 0.65 : 1);
+      if (ax !== 0) {
+        const acc = this.onGround ? K.GROUND_ACCEL * 0.85 : K.AIR_ACCEL;
+        this.vx += ax * acc * dt;
+        this.vx = clamp(this.vx, -moveCap, moveCap);
+        this.facing = ax;
+      } else {
+        this.vx = damp(this.vx, 0, this.onGround ? 16 : 2, dt);
+        if (Math.abs(this.vx) < 1) this.vx = 0;
+      }
       this.vy = Math.min(this.vy + K.GRAV * dt, K.MAX_FALL);
 
-      if (!this.didSwing && this.attackT >= c.windup) {
+      if (!this.didSwing && this.attackT >= w) {
         this.didSwing = true;
         g.spawnSlash(this);
         g.camera.shake(c.shake);
         if (this.atkDir === 'down') this.vy = Math.min(this.vy + 70, K.MAX_FALL);
         if (this.atkDir === 'up') this.vy -= 26;
       }
-      if (this.queued && this.attackT >= c.windup + c.active + c.recover * 0.45) {
+      if (this.queued && this.attackT >= w + c.active + c.recover * 0.45) {
         this.startAttack(this.combo + 1);
-      } else if (this.attackT >= c.windup + c.active + c.recover) {
+      } else if (this.attackT >= w + c.active + c.recover) {
         this.action = null;
         this.combo = 0;
         this.queued = false;
+        this.atkKind = 'light';
+        this.sheathing = true; // blade returns to the scabbard
       }
     } else {
       const sprintMax = sprint && !this.drawing;
-      const max = (sprintMax ? K.SPRINT_SPEED : K.WALK_SPEED) * (this.drawing ? 0.5 : 1);
+      const max = (sprintMax ? K.SPRINT_SPEED : K.WALK_SPEED) *
+        (this.drawing ? 0.5 : this.atkHeld ? 0.55 : 1);
       if (ax !== 0) {
         const acc = this.onGround ? K.GROUND_ACCEL : K.AIR_ACCEL;
         this.vx += ax * acc * dt;
@@ -156,9 +204,27 @@ export class Player {
       }
     }
 
+    const atkPressed = input.pressed('attack'); // LMB is part of the binding
+    const atkReleased = input.released('attack');
+
+    // Spin attack: attack while holding Ctrl (special binding) or the roll
+    // key — a 360° whirl. Checked before roll so the chord wins over a roll.
+    let spinStarted = false;
+    if (atkPressed && !this.action && (input.isDown('special') || input.isDown('roll'))) {
+      if (this.st >= K.SPIN_COST) {
+        this.drawing = false;
+        this.atkHeld = false; this.atkCharge = 0; this.atkCharged = false;
+        this.startAttack(0, 'spin');
+        spinStarted = true;
+      } else {
+        g.audio.denied();
+      }
+    }
+
     const canRoll = this.onGround || this.coyote > 0 || !this.airDashUsed;
-    if (input.pressed('roll') && !this.action && canRoll && this.rollCd <= 0 && this.st >= K.ROLL_COST) {
+    if (!spinStarted && input.pressed('roll') && !this.action && canRoll && this.rollCd <= 0 && this.st >= K.ROLL_COST) {
       this.drawing = false;
+      this.atkHeld = false; this.atkCharge = 0; this.atkCharged = false;
       this.action = 'roll';
       this.rollT = K.ROLL_TIME;
       this.rollDir = ax !== 0 ? ax : this.facing;
@@ -174,14 +240,48 @@ export class Player {
       g.camera.shake(0.07);
     }
 
-    const atkPressed = input.pressed('attack'); // LMB is part of the binding
     if (atkPressed && this.drawing) this.drawing = false; // cancel the draw
-    if (atkPressed && this.st >= K.ATTACK_COST) {
+    if (!spinStarted && atkPressed) {
       if (this.action === 'attack') {
-        const c = K.COMBO[this.combo];
-        if (this.attackT > c.windup + c.active * 0.4 && this.combo < K.COMBO.length - 1) this.queued = true;
+        // Queue the next light combo swing (heavy/spin don't chain).
+        if (this.atkKind === 'light') {
+          const c = this.attackSpec();
+          if (this.attackT > this.attackWindup() + c.active * 0.4 && this.combo < K.COMBO.length - 1) this.queued = true;
+        }
+      } else if (!this.action && this.st >= K.ATTACK_COST) {
+        // Begin charging: tap-release = light swing, hold-release = heavy.
+        this.atkHeld = true;
+        this.atkCharge = 0;
+        this.atkCharged = false;
+        this.atkDrawSoundPlayed = false;
+        this.sheathing = false;
+      }
+    }
+
+    if (this.atkHeld) {
+      if (atkReleased) {
+        this.atkHeld = false;
+        if (!this.action) {
+          if (this.atkCharged && this.st >= K.HEAVY_COST) this.startAttack(0, 'heavy');
+          else if (this.st >= K.ATTACK_COST) this.startAttack(0, 'light');
+          else g.audio.denied();
+        }
+        this.atkCharge = 0;
+        this.atkCharged = false;
+      } else if (input.isDown('attack')) {
+        this.atkCharge = clamp(this.atkCharge + dt / K.HEAVY_CHARGE_TIME, 0, 1);
+        if (this.atkCharge >= 1 && !this.atkCharged) {
+          this.atkCharged = true;
+          g.audio.chargeFull();
+          g.particles.burst(this.x + this.facing * 10, this.my - 4, 8, {
+            speed: 30, life: 0.4, size: 1.2, color: '#ffd98a', g: 40, spread: TAU, glow: true,
+          });
+        }
       } else {
-        this.startAttack(0);
+        // Release edge was missed (e.g. sat down mid-charge): cancel quietly.
+        this.atkHeld = false;
+        this.atkCharge = 0;
+        this.atkCharged = false;
       }
     }
 
@@ -195,6 +295,8 @@ export class Player {
       } else if (this.bowCd <= 0 && this.st >= K.BOW_COST) {
         this.drawing = true;
         this.drawCharge = 0;
+        this.atkHeld = false; this.atkCharge = 0; this.atkCharged = false;
+        this.sheathing = true; // sword goes back to its scabbard for the bow
         g.audio.draw();
       }
     }
@@ -264,34 +366,61 @@ export class Player {
     else this.animState = 'idle';
   }
 
-  // Sword angles for the current swing, honouring air up/down attacks.
-  // Angles are local (0 = facing, -PI/2 = up, +PI/2 = down). The air sweeps
-  // stay entirely in the upper/lower hemisphere — they never pass through
-  // "forward" — so the blade, the arc effect and the hit sector all agree.
-  // `w0` is the windup pose the blade eases from at the start of the swing.
+  // Current swing spec (light combo / heavy / spin).
+  attackSpec() {
+    if (this.atkKind === 'heavy') return K.HEAVY;
+    if (this.atkKind === 'spin') return K.SPIN;
+    return K.COMBO[this.combo] || K.COMBO[0];
+  }
+
+  // Windup incl. the extra beat while the blade leaves the scabbard.
+  attackWindup() {
+    const sp = this.attackSpec();
+    let w = sp.windup;
+    if (this.combo === 0 && this.attackSwordFrom < 0.5) w += K.SWORD_DRAW_TIME;
+    return w;
+  }
+
+  // Sword angles for the current swing. Local angles: 0 = facing,
+  // -PI/2 = up, +PI/2 = down. Air up/down sweeps stay in their hemisphere
+  // (never through "forward"); W also works as an up-slash from the ground,
+  // while S from the ground stays a normal side swing (it would hit dirt).
+  // `w0` is the windup pose the blade eases from.
   attackAngles() {
-    const c = K.COMBO[this.combo] || K.COMBO[0];
-    if (this.atkDir === 'up') return { a0: -0.55, a1: -2.25, w0: 1.05, r: 20 };
-    if (this.atkDir === 'down') return { a0: 0.55, a1: 2.25, w0: -1.05, r: 20 };
+    const c = this.attackSpec();
+    if (this.atkKind === 'spin') return { a0: -Math.PI, a1: Math.PI, w0: -Math.PI, r: c.r };
+    if (this.atkDir === 'up') return { a0: -0.55, a1: -2.25, w0: 1.05, r: c.r };
+    if (this.atkDir === 'down') return { a0: 0.55, a1: 2.25, w0: -1.05, r: c.r };
+    if (this.atkKind === 'heavy') return { a0: -2.0, a1: 1.25, w0: IDLE_SWORD, r: c.r };
     return { a0: c.a0, a1: c.a1, w0: IDLE_SWORD, r: c.r };
   }
 
-  startAttack(i) {
+  startAttack(i, kind = 'light') {
     const g = this.g;
     this.swingId++;
-    if (!this.onGround && g.input.isDown('up')) this.atkDir = 'up';
+    if (kind === 'spin') this.atkDir = 'side';
+    else if (g.input.isDown('up')) this.atkDir = 'up'; // ground or air
     else if (!this.onGround && g.input.isDown('down')) this.atkDir = 'down';
     else this.atkDir = 'side';
+    this.atkKind = kind;
     this.action = 'attack';
     this.combo = i;
     this.attackT = 0;
     this.queued = false;
     this.didSwing = false;
-    this.st -= K.ATTACK_COST;
+    // First swing of a sequence starts from the scabbard; combo follow-ups
+    // already have the blade in hand.
+    this.attackSwordFrom = i === 0 ? this.swordDrawn : 1;
+    this.swordDrewFx = this.attackSwordFrom >= 0.55;
+    this.sheathing = false;
+    const cost = kind === 'heavy' ? K.HEAVY_COST : kind === 'spin' ? K.SPIN_COST : K.ATTACK_COST;
+    this.st -= cost;
     this.stDelay = K.ST_REGEN_DELAY;
     const ax = g.input.axis();
     if (ax !== 0) this.facing = ax;
-    g.audio.swing(i);
+    if (this.attackSwordFrom < 1 && !this.atkDrawSoundPlayed) g.audio.drawSword();
+    this.atkDrawSoundPlayed = false;
+    g.audio.swing(kind === 'heavy' ? 2 : kind === 'spin' ? 1 : i);
   }
 
   arrowSpeed(charge) {
@@ -365,6 +494,9 @@ export class Player {
     this.vy = -120;
     this.action = null;
     this.drawing = false;
+    this.atkHeld = false; this.atkCharge = 0; this.atkCharged = false;
+    this.atkKind = 'light';
+    if (this.swordDrawn > 0) this.sheathing = true;
     this.g.audio.hurt();
     this.g.camera.shake(0.3);
     if (this.hp <= 0) {
@@ -490,8 +622,8 @@ export class Player {
     // slash arcs overhead with the body rearing back, a down slash dives
     // head-first toward the ground.
     if (this.action === 'attack' && this.atkDir !== 'side') {
-      const c0 = K.COMBO[this.combo] || K.COMBO[0];
-      const prog = clamp(this.attackT / Math.max(0.01, c0.windup + c0.active), 0, 1);
+      const c0 = this.attackSpec();
+      const prog = clamp(this.attackT / Math.max(0.01, this.attackWindup() + c0.active), 0, 1);
       const amt = Math.sin(prog * Math.PI);
       x.rotate((this.atkDir === 'up' ? -0.1 : 0.17) * amt);
     }
@@ -683,23 +815,28 @@ export class Player {
     x.fillStyle = C.eye;
     x.fillRect(1.6, -24.4 + headBob, 1.3, 1);
 
-    // ---- sword arm
-    const c = this.action === 'attack' ? K.COMBO[this.combo] : null;
+    // ---- sword arm (the blade lives in its back scabbard until drawn)
+    const c = this.action === 'attack' ? this.attackSpec() : null;
     const ang = this.attackAngles();
     let theta = IDLE_SWORD;
     if (this.action === 'attack' && c) {
       const t = this.attackT;
+      const w = this.attackWindup();
       // Recover to the idle angle nearest the swing's end (an up slash ends
       // at -2.25, so it eases to IDLE-TAU rather than sweeping back through
       // "forward" again).
       const idleEnd = ang.a1 < -0.5 ? IDLE_SWORD - TAU : IDLE_SWORD;
-      if (t < c.windup) {
-        theta = lerp(ang.w0 !== undefined ? ang.w0 : IDLE_SWORD, ang.a0, easeOut(t / c.windup));
-      } else if (t < c.windup + c.active) {
-        theta = lerp(ang.a0, ang.a1, easeOut((t - c.windup) / c.active));
+      if (t < w) {
+        theta = lerp(ang.w0 !== undefined ? ang.w0 : IDLE_SWORD, ang.a0, easeOut(t / w));
+      } else if (t < w + c.active) {
+        theta = lerp(ang.a0, ang.a1, easeOut((t - w) / c.active));
       } else {
-        theta = lerp(ang.a1, idleEnd, easeOut((t - c.windup - c.active) / c.recover));
+        theta = lerp(ang.a1, idleEnd, easeOut((t - w - c.active) / c.recover));
       }
+    } else if (this.atkHeld) {
+      // Charging pose: blade raised (or high with W held), trembling at full charge.
+      theta = this.g.input.isDown('up') ? -1.85 : -2.0 + Math.sin(ph) * 0.08;
+      if (this.atkCharged) theta += Math.sin(time * 45) * 0.035;
     } else if (!this.onGround) {
       theta = 1.85;
     } else if (walking) {
@@ -708,32 +845,65 @@ export class Player {
 
     let handX = 4.5, handY = -12 + bob;
     if (this.action === 'attack' && this.atkDir !== 'side') {
-      const prog = clamp(this.attackT / Math.max(0.01, c.windup + c.active), 0, 1);
+      const prog = clamp(this.attackT / Math.max(0.01, this.attackWindup() + c.active), 0, 1);
       const e = easeOut(prog);
       if (this.atkDir === 'up') { handY = lerp(handY, -20.5 + bob, e); handX = lerp(handX, 3, e); }
       else { handY = lerp(handY, -4.5 + bob, e); handX = lerp(handX, 5.5, e); }
     }
+
+    // Grip pose from the drawn amount: stage A slides the blade out of the
+    // scabbard mouth, stage B carries grip+blade into the swinging hand.
+    const mouth = { x: 2, y: -19 + bob };
+    const sheatheAng = -1.05;
+    let gripX = handX, gripY = handY, bladeAng = theta, bladeLen = 15;
+    const pDraw = clamp(this.swordDrawn, 0, 1);
+    if (pDraw < 0.999) {
+      this.drawScabbard(x, bob);
+      if (pDraw < 0.55) {
+        const a = easeOut(pDraw / 0.55);
+        gripX = mouth.x; gripY = mouth.y;
+        bladeAng = sheatheAng;
+        bladeLen = 15 * a;
+      } else {
+        const a = easeOut((pDraw - 0.55) / 0.45);
+        let endA = theta;
+        while (endA - sheatheAng > Math.PI) endA -= TAU;
+        while (endA - sheatheAng < -Math.PI) endA += TAU;
+        gripX = lerp(mouth.x, handX, a);
+        gripY = lerp(mouth.y, handY, a);
+        bladeAng = lerp(sheatheAng, endA, a);
+        bladeLen = 15;
+      }
+    }
+
     x.strokeStyle = robeLite;
     x.lineWidth = 2.2;
     x.beginPath();
     x.moveTo(3, -19 + bob);
-    x.lineTo(handX, handY);
+    x.lineTo(gripX, gripY);
     x.stroke();
+    if (pDraw < 0.5) {
+      // hand resting on the hilt while sheathed
+      x.fillStyle = robeLite;
+      x.beginPath();
+      x.arc(gripX, gripY, 1.6, 0, TAU);
+      x.fill();
+    }
 
-    if (this.bowPose <= 0 && !this.drawing) {
+    if (this.bowPose <= 0 && !this.drawing && bladeLen > 0.5) {
     x.save();
-    x.translate(handX, handY);
-    x.rotate(theta);
-    // blade
+    x.translate(gripX, gripY);
+    x.rotate(bladeAng);
+    // blade (length depends on how far it has left the scabbard)
     x.fillStyle = flash ? '#fff' : C.steel1;
-    x.fillRect(0, -1, 15, 2);
+    x.fillRect(0, -1, bladeLen, 2);
     x.fillStyle = flash ? '#fff' : C.steelEdge;
-    x.fillRect(0, -1, 15, 0.7);
+    x.fillRect(0, -1, bladeLen, 0.7);
     x.fillStyle = flash ? '#eee' : C.steel0;
-    x.fillRect(0, 0.6, 15, 0.5);
+    x.fillRect(0, 0.6, bladeLen, 0.5);
     // fuller groove + a small red gem set in the guard
     x.fillStyle = flash ? '#ddd' : '#6d7f92';
-    x.fillRect(1.5, -0.25, 12, 0.5);
+    x.fillRect(1.5, -0.25, Math.max(0, bladeLen - 3), 0.5);
     x.fillStyle = C.bloodBright;
     x.fillRect(-0.6, -0.6, 1.2, 1.2);
     // guard + grip
@@ -765,6 +935,45 @@ export class Player {
       x.restore();
     }
 
+    x.restore();
+  }
+
+  // Leather scabbard slung diagonally across the back: mouth (and hilt) at
+  // the shoulder, tip at the hip. Drawn whenever the blade isn't fully out.
+  drawScabbard(x, bob) {
+    x.save();
+    x.lineCap = 'round';
+    x.strokeStyle = '#2e2015';
+    x.lineWidth = 3.4;
+    x.beginPath();
+    x.moveTo(2, -19 + bob);
+    x.lineTo(-6, -4.5 + bob);
+    x.stroke();
+    x.strokeStyle = '#57402a';
+    x.lineWidth = 1.4;
+    x.beginPath();
+    x.moveTo(1.1, -17.4 + bob);
+    x.lineTo(-5, -6 + bob);
+    x.stroke();
+    // gold bands
+    x.fillStyle = C.goldDim;
+    x.fillRect(-1.6, -14.6 + bob, 2, 1.6);
+    x.fillRect(-4.1, -9.6 + bob, 2, 1.6);
+    // hilt poking up from the mouth: grip, crossguard, pommel
+    x.strokeStyle = C.woodDark;
+    x.lineWidth = 2;
+    x.beginPath();
+    x.moveTo(2, -19 + bob);
+    x.lineTo(4.2, -22.8 + bob);
+    x.stroke();
+    x.strokeStyle = C.gold;
+    x.lineWidth = 1.4;
+    x.beginPath();
+    x.moveTo(0.2, -20.2 + bob);
+    x.lineTo(3.8, -17.8 + bob);
+    x.stroke();
+    x.fillStyle = C.gold;
+    x.fillRect(3.7, -24 + bob, 1.8, 1.8);
     x.restore();
   }
 

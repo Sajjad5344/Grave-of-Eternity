@@ -202,6 +202,7 @@ export class HUD {
       `${primaryBinding('left')} / ${primaryBinding('right')} move · ${primaryBinding('jump')} jump · ${primaryBinding('down')}+${primaryBinding('jump')} drop`,
       `${primaryBinding('roll')} roll · ${primaryBinding('sprint')} sprint · ${formatBinding('attack')} sword`,
       `Hold ${formatBinding('bow')} — draw bow, release to loose`,
+      `Hold ${primaryBinding('attack')} — heavy · ${primaryBinding('special')} + attack — spin`,
       `${primaryBinding('up')} / ${primaryBinding('down')} in air + attack = high / low slash`,
       `${primaryBinding('interact')} interact · ${primaryBinding('pause')} menu · ${primaryBinding('settings')} settings · ${primaryBinding('mute')} mute`,
     ];

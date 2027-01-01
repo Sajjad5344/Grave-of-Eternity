@@ -28,8 +28,11 @@ most browsers, so prefer the command above).
 | Drop through platform | S + Space       |
 | Roll / air dash (i-frames; one air dash per jump) | C                   |
 | Sprint          | Shift               |
-| Sword attack    | J or left mouse     |
+| Sword attack (tap) | J or left mouse     |
+| Heavy attack (hold to charge, release) | hold J / LMB |
+| Spin attack (360°) | Ctrl + attack (or roll key + attack) |
 | Air slash down / up | hold S / W in air + attack |
+| Ground up-slash | hold W + attack (S on ground stays a side swing) |
 | Bow (hold to draw, release to loose; aim with mouse) | hold K or right mouse |
 | Rebind any key/button | Settings → Controls |
 | Interact (sit at shrine / gate) | E       |
@@ -52,7 +55,11 @@ carved into a hill (second shrine inside) → the sealed gate.
 
 Soulslike systems already in place: stamina for attacks/rolls/shots, roll
 i-frames and a 3-hit sword combo with input buffering, coyote time + jump
-buffering, one-way platforms, sword swings stay planted (no forward step on a hit),
+buffering, one-way platforms, the sword rests in a back scabbard and is drawn
+with a flourish on the first swing (sheathing again when the combo ends),
+movement continues while swinging if a direction is held (no automatic
+forward lunge), charged heavy attacks and Ctrl+attack spins cost extra
+stamina (30 / 28 vs 13 for a light swing),
 sitting at a shrine (the Penitent walks to the bench and really sits —
 HP/stamina/arrows refill while seated, and your respawn point moves) and
 death sends you back to the last shrine. Airborne sword attacks go up with

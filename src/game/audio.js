@@ -90,6 +90,15 @@ export class AudioBus {
     } catch (e) { /* ignore */ }
   }
 
+  drawSword() {
+    // steel sliding out of the scabbard: bright metallic scrape
+    this.noise({ type: 'bandpass', f0: 1800, f1: 4300, dur: 0.18, gain: 0.13, q: 7 });
+    this.tone({ wave: 'triangle', f0: 720, f1: 1250, dur: 0.12, gain: 0.05 });
+  }
+  chargeFull() {
+    this.tone({ wave: 'square', f0: 880, f1: 1320, dur: 0.09, gain: 0.07 });
+    this.noise({ type: 'highpass', f0: 3200, dur: 0.06, gain: 0.05 });
+  }
   swing(i) {
     this.noise({ f0: 1400 + i * 250, f1: 300, dur: 0.16, gain: 0.22, q: 1.4 });
   }

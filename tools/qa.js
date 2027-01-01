@@ -168,9 +168,22 @@ check('game starts in play state', game.state === 'play');
   p.facing = 1;
   const swingBefore2 = p.swingId;
   tap('KeyJ');
-  step(20);
+  step(28);
   check('sword swing registers a hit on the effigy', p.swingId > swingBefore2 && e.lastSwing === p.swingId,
     `swing=${p.swingId} effigy.lastSwing=${e.lastSwing}`);
+
+  // Swinging while running must keep the player moving (no planted stop).
+  teleport(lvl.spawnPx.x + 40, lvl.spawnPx.y);
+  p.facing = 1;
+  setKey('KeyD', true);
+  step(30);
+  const mx0 = p.x;
+  tap('KeyJ');
+  step(24);
+  const movedDuringSwing = p.x - mx0;
+  setKey('KeyD', false);
+  check('swing while moving keeps moving', movedDuringSwing > 12, `moved=${movedDuringSwing.toFixed(0)}px`);
+  step(40);
 }
 
 // ------------------------------------------------- F: bow — draw, loose, hit
@@ -180,6 +193,10 @@ check('game starts in play state', game.state === 'play');
   const cam = game.camera;
   game.input.mouse.x = (e.x - cam.left) * cam.zoom;
   game.input.mouse.y = ((e.y - 16) - cam.top) * cam.zoom;
+  // temporarily clear the candle lane between player and effigy
+  const lane = lvl.decor.find(d => d.breakable && d.px > p.x && d.px < e.x);
+  const laneWas = lane ? lane.broken : true;
+  if (lane) lane.broken = true;
   const arrowsBefore = p.arrows;
   setKey('KeyK', true);
   step(54); // ~0.9s draw -> full charge (BOW_DRAW_TIME = 0.8s)
@@ -191,6 +208,7 @@ check('game starts in play state', game.state === 'play');
   let maxWobble = 0;
   for (let i = 0; i < 40; i++) { step(1); maxWobble = Math.max(maxWobble, Math.abs(e.a), Math.abs(e.av)); }
   check('arrow strikes the effigy', maxWobble > 0.05, `maxWobble=${maxWobble.toFixed(2)}`);
+  if (lane) lane.broken = laneWas;
   step(20);
   // empty quiver refuses to draw
   p.arrows = 0;
@@ -271,13 +289,65 @@ check('game starts in play state', game.state === 'play');
   step(50);
 }
 
+// ------------------------------------------------- L: specials — ground-up, heavy charge, spin, sheath
+{
+  teleport(lvl.spawnPx.x + 40, lvl.spawnPx.y);
+  p.st = p.maxst;
+  step(40); // let any sheathing finish
+  check('sword rests sheathed on the back', p.swordDrawn === 0, `swordDrawn=${p.swordDrawn}`);
+
+  setKey('KeyW', true);
+  tap('KeyJ');
+  check('grounded + W + attack = upward slash', p.atkDir === 'up' && p.onGround,
+    `atkDir=${p.atkDir} onGround=${p.onGround}`);
+  setKey('KeyW', false);
+  step(60);
+
+  setKey('KeyS', true);
+  tap('KeyJ');
+  check('grounded + S + attack stays a side swing (not into the dirt)', p.atkDir === 'side',
+    `atkDir=${p.atkDir}`);
+  setKey('KeyS', false);
+  step(60);
+
+  // Heavy: hold attack to full charge, release.
+  p.st = p.maxst;
+  setKey('KeyJ', true);
+  step(40);
+  const wasCharged = p.atkCharged === true;
+  setKey('KeyJ', false);
+  step(2);
+  check('holding attack charges a heavy strike (extra stamina)',
+    wasCharged && p.atkKind === 'heavy' && p.st < 80,
+    `charged=${wasCharged} kind=${p.atkKind} st=${p.st.toFixed(0)}`);
+  step(80);
+
+  // Spin: Ctrl + attack whirls 360° and hits behind the Penitent.
+  const e2 = game.effigies[0];
+  teleport(e2.x + 22, e2.y);
+  p.facing = 1;
+  p.st = p.maxst;
+  const spinSwing = p.swingId;
+  setKey('ControlLeft', true);
+  tap('KeyJ');
+  const kindAfterTap = p.atkKind;
+  setKey('ControlLeft', false);
+  step(55);
+  check('Ctrl + attack spins and hits all around (incl. behind)',
+    kindAfterTap === 'spin' && e2.lastSwing === p.swingId && p.swingId > spinSwing,
+    `kind=${kindAfterTap} effigy.lastSwing=${e2.lastSwing} swing=${p.swingId}`);
+  step(40);
+  check('blade returns to the scabbard after swinging', p.swordDrawn === 0,
+    `swordDrawn=${p.swordDrawn.toFixed(2)}`);
+}
+
 // ------------------------------------------------- I: sword breaks a candle
 {
   const it = lvl.decor.find(d => d.breakable && !d.broken);
   teleport(it.px - 22, it.py);
   p.facing = 1;
   tap('KeyJ');
-  step(18);
+  step(34);
   check('sword swing smashes the candle cluster', it.broken === true,
     `broken=${it.broken} lightsLeft=${lvl.lights.filter(l => l.ref === it).length}`);
   step(20);

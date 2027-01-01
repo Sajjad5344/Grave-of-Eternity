@@ -205,6 +205,9 @@ export class Game {
       this.hud.showHelp = this.settings.help;
     }
 
+    // Occasional background music: only during gameplay, never looped.
+    this.audio.musicTick(this.state === 'play');
+
     switch (this.state) {
       case 'title': {
         // slow pan across the level behind the title

@@ -417,6 +417,14 @@ check('game starts in play state', game.state === 'play');
     `jump=${primaryBinding('jump')}`);
 }
 
+// --------------------------------------- music scheduler (headless-safe)
+// Without an AudioContext the occasional-music system must stay inert.
+{
+  let musicOk = true;
+  try { game.audio.musicTick(true); game.audio.musicTick(false); } catch (e) { musicOk = false; }
+  check('music tick is safe without an AudioContext', musicOk && !game.audio._musicSrc);
+}
+
 // ------------------------------------------------- render smoke test
 game.render();
 check('render() completes without throwing', true);

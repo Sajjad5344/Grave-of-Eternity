@@ -1,6 +1,15 @@
-// All sound is synthesized with WebAudio — no audio assets.
+// Sound effects are synthesized with WebAudio. The one real audio asset is
+// the background music track (audio/dark-fantasy-theme.wav), which plays
+// only occasionally — see musicTick().
 // Everything is guarded so the game (and the headless renderer) run fine
 // without an AudioContext.
+
+const MUSIC_URL = 'audio/dark-fantasy-theme.wav';
+const MUSIC_GAIN = 0.5;
+const MUSIC_FIRST_DELAY = [10000, 25000];    // first play 10–25s after load
+const MUSIC_GAP_PLAYING = [45000, 120000];   // 45–120s of silence between plays
+const MUSIC_GAP_IDLE = [20000, 60000];       // when gameplay isn't running
+const randGap = ([a, b]) => a + Math.random() * (b - a);
 
 export class AudioBus {
   constructor() {
@@ -9,6 +18,13 @@ export class AudioBus {
     this.muted = false;
     this._noise = null;
     this._stepFlip = false;
+    // Occasional background music (loaded lazily, played sparingly).
+    this._musicBuf = null;
+    this._musicLoading = false;
+    this._musicSrc = null;
+    this._musicGain = null;
+    this._musicNextAt = 0;     // performance.now() ms when the next play is due
+    this._musicWanted = false; // mirrors "gameplay is running"
   }
 
   unlock() {
@@ -153,6 +169,84 @@ export class AudioBus {
   }
   ui() {
     this.tone({ wave: 'square', f0: 660, f1: 520, dur: 0.05, gain: 0.06 });
+  }
+
+  // Called every frame by the game loop. The music track is NOT looped:
+  // it plays once in a while — a first play shortly after load, then long
+  // random silences (45–120s) between plays — and only while gameplay runs.
+  // Routed through the master gain, so mute / Sound setting silence it too.
+  musicTick(inPlay) {
+    if (!this.ctx) return; // headless, or before the first user gesture
+    this._musicWanted = !!inPlay;
+    if (!inPlay) {
+      if (this._musicSrc) this._stopMusic();
+      return;
+    }
+    if (!this._musicBuf) { this._loadMusic(); return; }
+    if (this._musicSrc) return;
+    if (performance.now() >= this._musicNextAt) this._playMusic();
+  }
+
+  _loadMusic() {
+    if (this._musicLoading || this._musicBuf || !this.ctx) return;
+    if (typeof fetch !== 'function') return;
+    this._musicLoading = true;
+    fetch(MUSIC_URL)
+      .then(r => { if (!r.ok) throw new Error('music http ' + r.status); return r.arrayBuffer(); })
+      .then(ab => {
+        this.ctx.decodeAudioData(ab,
+          (buf) => {
+            this._musicBuf = buf;
+            this._musicLoading = false;
+            this._musicNextAt = performance.now() + randGap(MUSIC_FIRST_DELAY);
+          },
+          () => { this._musicLoading = false; });
+      })
+      .catch(() => { this._musicLoading = false; });
+  }
+
+  _playMusic() {
+    if (!this.ctx || !this._musicBuf || this._musicSrc) return;
+    if (this.muted) { // don't burn an occasional play while muted
+      this._musicNextAt = performance.now() + randGap(MUSIC_GAP_PLAYING);
+      return;
+    }
+    try {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this._musicBuf;
+      const g = this.ctx.createGain();
+      const t0 = this.ctx.currentTime;
+      const dur = this._musicBuf.duration;
+      g.gain.setValueAtTime(0, t0);
+      g.gain.linearRampToValueAtTime(MUSIC_GAIN, t0 + 1.2); // gentle fade-in
+      if (dur > 4) { // gentle fade-out at the tail (scheduled, no timers)
+        g.gain.setValueAtTime(MUSIC_GAIN, t0 + dur - 2);
+        g.gain.linearRampToValueAtTime(0, t0 + dur);
+      }
+      src.connect(g); g.connect(this.master);
+      src.onended = () => {
+        if (this._musicSrc !== src) return;
+        this._musicSrc = null; this._musicGain = null;
+        const gap = this._musicWanted ? randGap(MUSIC_GAP_PLAYING) : randGap(MUSIC_GAP_IDLE);
+        this._musicNextAt = performance.now() + gap;
+      };
+      this._musicSrc = src; this._musicGain = g;
+      src.start();
+    } catch (e) { this._musicSrc = null; }
+  }
+
+  _stopMusic() {
+    const src = this._musicSrc, g = this._musicGain;
+    if (!src) return;
+    try {
+      const t = this.ctx.currentTime;
+      if (g) {
+        g.gain.cancelScheduledValues(t);
+        g.gain.setValueAtTime(g.gain.value, t);
+        g.gain.linearRampToValueAtTime(0, t + 0.3);
+      }
+      src.stop(t + 0.35); // onended schedules the next occasional play
+    } catch (e) { try { src.stop(); } catch (_) { /* ignore */ } }
   }
 
   startAmbience() {

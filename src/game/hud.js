@@ -34,6 +34,19 @@ export class HUD {
     ];
   }
 
+  titleRows() {
+    return [
+      { id: 'start', label: 'Begin the Pilgrimage' },
+      { id: 'settings', label: 'Settings' },
+    ];
+  }
+
+  // Start-menu item rects (480x270 logical space, like menuRects).
+  titleRects() {
+    const w = 210, rowH = 24, y0 = 142;
+    return this.titleRows().map((r, i) => ({ ...r, x: VIEW_W / 2 - w / 2, y: y0 + i * rowH, w, h: rowH - 4 }));
+  }
+
   settingsRows(page = 'main') {
     if (page === 'controls') {
       const rows = BINDABLE_ACTIONS.map(a => ({
@@ -312,12 +325,26 @@ export class HUD {
 
     this.text(x, 'a penitent’s framework', cx, 109, `italic 11px ${SERIF}`, C.uiDim, 'center');
 
-    if (Math.floor(time * 1.6) % 2 === 0) {
-      this.text(x, '— press any key —', cx, 143, `bold 13px ${SERIF}`, C.uiInk, 'center');
+    // start menu
+    const rows = this.titleRows();
+    const rects = this.titleRects();
+    const sel = clamp(this.g.menuSel, 0, rows.length - 1);
+    for (let i = 0; i < rows.length; i++) {
+      const r = rects[i];
+      const on = i === sel;
+      if (on) {
+        x.fillStyle = 'rgba(201,162,75,0.16)';
+        rr(x, r.x - 4, r.y - 1, r.w + 8, r.h + 2, 3);
+        x.fill();
+        x.fillStyle = C.gold;
+        x.fillRect(r.x - 8, r.y + r.h / 2 - 1, 4, 2);
+      }
+      this.text(x, rows[i].label, r.x + r.w / 2, r.y + r.h / 2 + 4,
+        `bold ${on ? 14 : 13}px ${SERIF}`, on ? C.uiInk : withAlpha(C.uiInk, 0.72), 'center');
     }
 
     this.text(x, `${primaryBinding('left')}/${primaryBinding('right')} move · ${primaryBinding('jump')} jump · ${primaryBinding('roll')} roll · ${primaryBinding('attack')} sword · hold ${primaryBinding('bow')} bow`, cx, VIEW_H - 30, `10px ${SERIF}`, withAlpha(C.uiInk, 0.85), 'center');
-    this.text(x, `${primaryBinding('settings')} — settings   ·   ${primaryBinding('mute')} — mute`, cx, VIEW_H - 16, `10px ${SERIF}`, C.uiDim, 'center');
+    this.text(x, `${primaryBinding('up')} / ${primaryBinding('down')} — choose · ${primaryBinding('confirm')} — confirm · ${primaryBinding('mute')} — mute`, cx, VIEW_H - 16, `10px ${SERIF}`, C.uiDim, 'center');
   }
 
   drawDeath(x) {

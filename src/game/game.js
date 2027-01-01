@@ -210,7 +210,7 @@ export class Game {
 
     switch (this.state) {
       case 'title': {
-        // slow pan across the level behind the title
+        // slow pan across the level behind the start menu
         const visW = VIEW_W / this.camera.zoom;
         const span = this.level.W * 16 - visW;
         this.camera.x = visW / 2 + (Math.sin(this.time * 0.045) * 0.5 + 0.5) * span;
@@ -218,14 +218,11 @@ export class Game {
         this.fade = Math.max(0, this.fade - dt * 1.1);
         if (this.input.pressed('settings')) {
           this.openSettings('title');
-        } else if (this.input.anyKey) {
-          this.state = 'play';
-          this.fade = 1;
-          this.player.reset(this.level.spawnPx.x, this.level.spawnPx.y);
-          this.respawnPoint = { x: this.level.spawnPx.x, y: this.level.spawnPx.y };
-          this.camera.snap(this.player.x, this.player.y - 8);
-          this.audio.unlock();
-          this.audio.ui();
+        } else {
+          const rows = this.hud.titleRows();
+          this.menuSel = clamp(this.menuSel, 0, rows.length - 1);
+          this.updateMenu(rows, (id) => this.activateTitle(id),
+            { rects: this.hud.titleRects() });
         }
         break;
       }
@@ -290,6 +287,7 @@ export class Game {
     this.input.cancelCapture();
     if (this.settingsReturn === 'title') {
       this.state = 'title';
+      this.menuSel = 0; // start menu resets to "Begin the Pilgrimage"
     } else {
       this.state = 'pause';
       this.menuSel = 1;
@@ -297,12 +295,12 @@ export class Game {
     this.audio.ui();
   }
 
-  updateMenu(rows, onPick) {
+  updateMenu(rows, onPick, opts = {}) {
     const inp = this.input;
     if (inp.pressed('up')) { this.menuSel = (this.menuSel + rows.length - 1) % rows.length; this.audio.ui(); }
     if (inp.pressed('down')) { this.menuSel = (this.menuSel + 1) % rows.length; this.audio.ui(); }
     if (inp.mousePressed('left')) {
-      const r = this.hud.rowAt(this.hud.menuRects(rows), inp.mouse.x * 480 / VIEW_W, inp.mouse.y * 270 / VIEW_H);
+      const r = this.hud.rowAt(opts.rects || this.hud.menuRects(rows), inp.mouse.x * 480 / VIEW_W, inp.mouse.y * 270 / VIEW_H);
       if (r >= 0) { this.menuSel = r; onPick(rows[r].id); return; }
     }
     if (inp.pressed('confirm') || inp.pressed('interact')) onPick(rows[this.menuSel].id);
@@ -351,6 +349,20 @@ export class Game {
     if (inp.pressed('confirm') || inp.pressed('interact')) onPick(rows[this.menuSel].id);
   }
 
+  activateTitle(id) {
+    if (id === 'start') {
+      this.state = 'play';
+      this.fade = 1;
+      this.player.reset(this.level.spawnPx.x, this.level.spawnPx.y);
+      this.respawnPoint = { x: this.level.spawnPx.x, y: this.level.spawnPx.y };
+      this.camera.snap(this.player.x, this.player.y - 8);
+      this.audio.unlock();
+      this.audio.ui();
+    } else if (id === 'settings') {
+      this.openSettings('title');
+    }
+  }
+
   activatePause(id) {
     this.audio.ui();
     if (id === 'resume') this.state = 'play';
@@ -358,6 +370,7 @@ export class Game {
     else if (id === 'title') {
       this.state = 'title';
       this.fade = 1;
+      this.menuSel = 0;
     }
   }
 
@@ -467,13 +480,6 @@ export class Game {
       p.hp = Math.round(r.hp0 + (p.maxhp - r.hp0) * e);
       p.st = Math.round(r.st0 + (p.maxst - r.st0) * e);
       p.arrows = Math.round(r.ar0 + (K.ARROW_MAX - r.ar0) * e);
-      if (Math.random() < 0.35) {
-        this.particles.add({
-          x: p.x + (Math.random() - 0.5) * 16, y: p.y - 2,
-          vx: (Math.random() - 0.5) * 4, vy: -14 - Math.random() * 10,
-          life: 1.1, size: 1, color: '#ffc46b', alpha: 0.85, kind: 'circ', glow: true,
-        });
-      }
       if (k >= 1 && !r.healed) {
         r.healed = true;
         this.hud.toast('Fate mends its thread.');

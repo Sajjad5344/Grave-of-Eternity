@@ -115,6 +115,10 @@ check('game starts in play state', game.state === 'play');
   check('sitting restores hp/stamina/arrows and sets respawn',
     p.hp === p.maxhp && p.st === p.maxst && p.arrows === 40 && game.respawnPoint.x === altar.x,
     `hp=${p.hp} arrows=${p.arrows} respawn.x=${game.respawnPoint.x}`);
+  step(80); // still seated: sitting must be quiet — no golden sparkles
+  check('no golden sparkle particles while sitting',
+    !game.particles.list.some(pt => pt.color === '#ffc46b'),
+    `golden=${game.particles.list.filter(pt => pt.color === '#ffc46b').length}`);
   setKey('KeyD', true); step(3); setKey('KeyD', false);
   check('moving stands up from the shrine', p.sitting === false);
   step(20);
@@ -448,6 +452,32 @@ check('game starts in play state', game.state === 'play');
   resetBindings();
   check('reset restores default bindings', primaryBinding('jump') === 'Space' && BIND.attack.includes('MouseLeft'),
     `jump=${primaryBinding('jump')}`);
+}
+
+// --------------------------------------- start menu (title screen)
+{
+  game.state = 'title';
+  game.menuSel = 0;
+  step(2);
+  tap('ArrowDown');
+  const selDown = game.menuSel;
+  tap('ArrowUp');
+  const selUp = game.menuSel;
+  check('start menu navigates with up/down', selDown === 1 && selUp === 0,
+    `down=${selDown} up=${selUp}`);
+  tap('Space'); // confirm "Begin the Pilgrimage"
+  check('confirming the start menu begins the game', game.state === 'play');
+
+  game.state = 'title';
+  game.menuSel = 0;
+  tap('Tab'); // open settings from the start menu
+  const inSettings = game.state === 'settings';
+  game.applySetting('back'); // Exit/Back in settings
+  check('settings opened from start menu exits back to it', inSettings && game.state === 'title',
+    `inSettings=${inSettings} state=${game.state}`);
+  game.activateTitle('start');
+  check('start menu Start activates gameplay', game.state === 'play');
+  step(30);
 }
 
 // --------------------------------------- music scheduler (headless-safe)

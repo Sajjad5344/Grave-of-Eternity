@@ -31,11 +31,19 @@ const shot = (name) => {
 const key = (code) => { game.input.keyDown(code); stepN(1); game.input.keyUp(code); };
 const hold = (code, n) => { game.input.keyDown(code); stepN(n); game.input.keyUp(code); };
 
-// --- title
+// --- title / start menu
 stepN(40);
 shot('01-title');
 
-// --- start game
+// --- start menu: down to Settings, shot, Esc back to the start menu
+key('ArrowDown');
+key('Space');
+stepN(5);
+shot('01b-title-settings');
+key('Escape');
+stepN(5);
+
+// --- start game (Begin the Pilgrimage is selected again)
 key('Space');
 stepN(50);
 shot('02-spawn');
